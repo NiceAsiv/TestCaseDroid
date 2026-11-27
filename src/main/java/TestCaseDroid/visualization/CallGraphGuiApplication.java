@@ -2,26 +2,25 @@ package TestCaseDroid.visualization;
 
 import TestCaseDroid.TestCaseDroidApplication;
 
+import javax.swing.JFrame;
 import javax.swing.SwingUtilities;
-import javax.swing.UIManager;
 import java.awt.GraphicsEnvironment;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 
 /**
- * Dedicated entry point for the GUI artifacts.
+ * Dedicated entry point for the GUI edition JARs.
  *
- * <p>With no arguments it opens a configuration window. When arguments are
- * supplied, they use the normal CLI syntax and visualization is enabled
- * automatically. This keeps the GUI artifact convenient for both double-click
- * users and scripted launches.</p>
+ * <p>With no arguments it opens the full modern FlatLaf Static Analysis Workbench.
+ * When CLI arguments are supplied, {@code --visualize} is added automatically.</p>
  */
 public final class CallGraphGuiApplication {
     private CallGraphGuiApplication() {
     }
 
     public static void main(String[] args) {
+        normalizeWindowsConsoleEncoding();
         if (args != null && args.length > 0) {
             TestCaseDroidApplication.main(withVisualization(args));
             return;
@@ -32,9 +31,20 @@ public final class CallGraphGuiApplication {
             return;
         }
         SwingUtilities.invokeLater(() -> {
-            useSystemLookAndFeel();
-            new CallGraphLaunchFrame().setVisible(true);
+            WorkbenchTheme.install(false);
+            CallGraphLaunchFrame frame = new CallGraphLaunchFrame();
+            frame.setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
+            frame.setVisible(true);
         });
+    }
+
+    public static void normalizeWindowsConsoleEncoding() {
+        for (String prop : new String[]{"sun.stdout.encoding", "sun.stderr.encoding"}) {
+            String val = System.getProperty(prop);
+            if (val != null && "cp65001".equalsIgnoreCase(val.trim())) {
+                System.setProperty(prop, "UTF-8");
+            }
+        }
     }
 
     static String[] withVisualization(String[] args) {
@@ -44,13 +54,5 @@ public final class CallGraphGuiApplication {
             values.add("--visualize");
         }
         return values.toArray(new String[0]);
-    }
-
-    private static void useSystemLookAndFeel() {
-        try {
-            UIManager.setLookAndFeel(UIManager.getSystemLookAndFeelClassName());
-        } catch (Exception ignored) {
-            // Swing's cross-platform look and feel remains available.
-        }
     }
 }

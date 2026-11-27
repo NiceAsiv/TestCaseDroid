@@ -1,6 +1,7 @@
 package TestCaseDroid.analysis.report;
 
 import TestCaseDroid.config.SootConfig;
+import TestCaseDroid.utils.SootUtils;
 import soot.Modifier;
 import soot.Scene;
 import soot.SootClass;
@@ -165,12 +166,15 @@ public final class CallGraphAnalyzer {
     }
 
     private static boolean isIncluded(SootMethod method, CallGraphAnalysisOptions options) {
+        if (method == null || SootUtils.isSyntheticHarnessClass(method.getDeclaringClass().getName())) {
+            return false;
+        }
         if (!options.isIncludeConstructors()
                 && (method.isConstructor() || method.isStaticInitializer())) {
             return false;
         }
         return options.isIncludeLibraries()
-                || method.getDeclaringClass().isApplicationClass();
+                || SootUtils.isUserApplicationClass(method.getDeclaringClass());
     }
 
     private static CallGraphSnapshot.MethodNode toNode(SootMethod method, int depth) {
@@ -235,6 +239,9 @@ public final class CallGraphAnalyzer {
             Set<String> reachable, CallGraphAnalysisOptions options) {
         List<String> result = new ArrayList<>();
         for (SootClass sootClass : Scene.v().getApplicationClasses()) {
+            if (!SootUtils.isUserApplicationClass(sootClass)) {
+                continue;
+            }
             for (SootMethod method : sootClass.getMethods()) {
                 if (!method.isConcrete()) {
                     continue;

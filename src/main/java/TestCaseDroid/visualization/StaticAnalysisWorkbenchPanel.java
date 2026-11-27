@@ -1,0 +1,2134 @@
+package TestCaseDroid.visualization;
+
+import TestCaseDroid.analysis.dataflow.DataFlowAnalyzer;
+import TestCaseDroid.analysis.info.ClassInfo;
+import TestCaseDroid.analysis.info.ClassInfoExtractor;
+import TestCaseDroid.analysis.info.SignatureSearch;
+import TestCaseDroid.analysis.info.WorkspaceScanner;
+import TestCaseDroid.analysis.reachability.UnifiedReachabilityAnalyzer;
+import TestCaseDroid.analysis.report.CallGraphAnalysisOptions;
+import TestCaseDroid.analysis.report.CallGraphAnalyzer;
+import TestCaseDroid.analysis.report.CallGraphDetailLevel;
+import TestCaseDroid.analysis.report.CallGraphGranularity;
+import TestCaseDroid.analysis.report.CallGraphReportExporter;
+import TestCaseDroid.analysis.report.CallGraphSnapshot;
+import TestCaseDroid.analysis.report.ControlFlowGraphAnalyzer;
+import TestCaseDroid.analysis.report.GraphView;
+import TestCaseDroid.analysis.report.GraphViewBuilder;
+import TestCaseDroid.analysis.report.InterproceduralCfgAnalyzer;
+import TestCaseDroid.config.ClasspathResolver;
+
+import javax.swing.BorderFactory;
+import javax.swing.BoxLayout;
+import javax.swing.ButtonGroup;
+import javax.swing.DefaultListCellRenderer;
+import javax.swing.DefaultListModel;
+import javax.swing.JButton;
+import javax.swing.JCheckBox;
+import javax.swing.JComboBox;
+import javax.swing.JComponent;
+import javax.swing.JFileChooser;
+import javax.swing.JLabel;
+import javax.swing.JList;
+import javax.swing.JMenuItem;
+import javax.swing.JOptionPane;
+import javax.swing.JPanel;
+import javax.swing.JPopupMenu;
+import javax.swing.JProgressBar;
+import javax.swing.JScrollPane;
+import javax.swing.JSpinner;
+import javax.swing.JSplitPane;
+import javax.swing.JTabbedPane;
+import javax.swing.JTable;
+import javax.swing.JTextArea;
+import javax.swing.JTextField;
+import javax.swing.JToggleButton;
+import javax.swing.JTree;
+import javax.swing.JViewport;
+import javax.swing.ListSelectionModel;
+import javax.swing.SpinnerNumberModel;
+import javax.swing.SwingUtilities;
+import javax.swing.SwingWorker;
+import java.awt.datatransfer.DataFlavor;
+import java.awt.dnd.DnDConstants;
+import java.awt.dnd.DropTarget;
+import java.awt.dnd.DropTargetAdapter;
+import java.awt.dnd.DropTargetDropEvent;
+import javax.swing.event.DocumentEvent;
+import javax.swing.event.DocumentListener;
+import javax.swing.table.DefaultTableCellRenderer;
+import javax.swing.table.DefaultTableModel;
+import javax.swing.tree.DefaultMutableTreeNode;
+import javax.swing.tree.DefaultTreeCellRenderer;
+import javax.swing.tree.DefaultTreeModel;
+import javax.swing.tree.TreePath;
+import java.awt.BorderLayout;
+import java.awt.Color;
+import java.awt.Component;
+import java.awt.Container;
+import java.awt.Dimension;
+import java.awt.FlowLayout;
+import java.awt.Font;
+import java.awt.GraphicsEnvironment;
+import java.awt.GridBagConstraints;
+import java.awt.GridBagLayout;
+import java.awt.GridLayout;
+import java.awt.Insets;
+import java.awt.Toolkit;
+import java.awt.datatransfer.StringSelection;
+import java.awt.event.MouseAdapter;
+import java.awt.event.MouseEvent;
+import java.io.File;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.concurrent.ExecutionException;
+
+/**
+ * Modern, smear-free, live-bilingual (简体中文 / English) Swing Static Analysis
+ * Workbench for TestCaseDroid Studio.
+ */
+public final class StaticAnalysisWorkbenchPanel extends JPanel {
+
+    public enum StudioGraphMode {
+        CALL_GRAPH,
+        CFG_UNIT,
+        CFG_BLOCK,
+        ICFG
+    }
+
+    // Header Components (2-Row Spacious Header)
+    private final JLabel brandTitleLabel = new JLabel();
+    private final JLabel brandSubtitleLabel = new JLabel();
+    private final JLabel algHeaderLabel = new JLabel();
+    private final JComboBox<String> algorithmCombo =
+            new JComboBox<>(new String[]{"CHA", "RTA", "VTA", "Spark"});
+    private final JButton runPrimaryBtn;
+    private final JButton langToggleBtn;
+    private final JButton themeToggleBtn;
+
+    private final JLabel pathHeaderLabel = new JLabel();
+    private final JTextField workspacePathField = new JTextField("target/classes");
+    private final JButton browseBtn;
+    private final JButton scanBtn;
+    private final JLabel presetHeaderLabel = new JLabel();
+    private final JComboBox<WorkspaceScanner.PresetCase> presetCombo = new JComboBox<>();
+
+    // Left Explorer & Scope Controls (Split cleanly so nothing ever clips)
+    private final JLabel explorerSectionLabel = new JLabel();
+    private final JTextField treeFilterField = new JTextField();
+    private final DefaultMutableTreeNode treeRoot = new DefaultMutableTreeNode("Workspace");
+    private final DefaultTreeModel treeModel = new DefaultTreeModel(treeRoot);
+    private final JTree workspaceTree = new JTree(treeModel);
+    private final JButton useSourceBtn = WorkbenchTheme.subtleButton("", null);
+    private final JButton useSinkBtn = WorkbenchTheme.subtleButton("", null);
+    private final JButton inspectDfQuickBtn = WorkbenchTheme.subtleButton("", null);
+
+    private final JLabel scopeSectionLabel = new JLabel();
+    private final JLabel entryClassLabel = new JLabel();
+    private final JTextField entryClassField = new JTextField("TestCaseDroid.test.callgraph.CallGraphExamples", 12);
+    private final JLabel sourceMethodLabel = new JLabel();
+    private final JTextField sourceMethodField = new JTextField(
+            "<TestCaseDroid.test.callgraph.CallGraphExamples: void diamondEntry()>", 12);
+    private final JLabel targetMethodLabel = new JLabel();
+    private final JTextField targetMethodField = new JTextField(
+            "<TestCaseDroid.test.callgraph.CallGraphExamples: void diamondSink()>", 12);
+    private final JLabel granularityLabel = new JLabel();
+    private final JComboBox<CallGraphGranularity> cgGranularityCombo =
+            new JComboBox<>(CallGraphGranularity.values());
+    private final JLabel maxDepthLabel = new JLabel();
+    private final JSpinner maxDepthSpinner = new JSpinner(new SpinnerNumberModel(12, 0, 500, 1));
+    private final JLabel maxNodesLabel = new JLabel();
+    private final JSpinner maxNodesSpinner = new JSpinner(new SpinnerNumberModel(1500, 20, 50000, 100));
+    private final JCheckBox includeLibrariesBox = new JCheckBox();
+    private final JCheckBox includeConstructorsBox = new JCheckBox();
+    private final JCheckBox includeExceptionEdgesBox = new JCheckBox();
+
+    // Tree Popup Menu Items
+    private final JMenuItem menuAnalyzeCg = new JMenuItem();
+    private final JMenuItem menuViewCfg = new JMenuItem();
+    private final JMenuItem menuViewIcfg = new JMenuItem();
+    private final JMenuItem menuInspectJimple = new JMenuItem();
+    private final JMenuItem menuSetSource = new JMenuItem();
+    private final JMenuItem menuSetSink = new JMenuItem();
+    private final JMenuItem menuFindCallers = new JMenuItem();
+
+    // Center Studio Tabs
+    private final JTabbedPane centerTabs = new JTabbedPane();
+    private final CallGraphCanvas canvas = new CallGraphCanvas();
+    private final JTextField canvasSearchField = new JTextField(11);
+    private final JToggleButton modeCgBtn = new JToggleButton("", true);
+    private final JToggleButton modeCfgUnitBtn = new JToggleButton("");
+    private final JToggleButton modeCfgBlockBtn = new JToggleButton("");
+    private final JToggleButton modeIcfgBtn = new JToggleButton("");
+    private final JButton clearPathBtn = WorkbenchTheme.subtleButton("", null);
+    private final JButton fitBtn;
+    private final JButton resetZoomBtn = WorkbenchTheme.subtleButton("100%", null);
+    private final JButton orientBtn;
+    private final JCheckBox minimapToggle = new JCheckBox("", true);
+    private final JButton exportPngBtn;
+    private final JButton exportDotBtn = WorkbenchTheme.subtleButton("DOT", null);
+    private StudioGraphMode activeGraphMode = StudioGraphMode.CALL_GRAPH;
+
+    // Tab 2: Reachability & Vulnerability Path Finder
+    private final JLabel reachEngineLabel = new JLabel();
+    private final JComboBox<UnifiedReachabilityAnalyzer.Mode> reachModeCombo =
+            new JComboBox<>(UnifiedReachabilityAnalyzer.Mode.values());
+    private final JButton swapSourceSinkBtn = WorkbenchTheme.subtleButton("", null);
+    private final JButton findPathsBtn;
+    private final JButton highlightOnGraphBtn = WorkbenchTheme.subtleButton("", null);
+    private final DefaultTableModel reachTableModel = new DefaultTableModel(
+            new Object[]{"#", "Hops", "Chain"}, 0) {
+        @Override
+        public boolean isCellEditable(int row, int column) {
+            return false;
+        }
+    };
+    private final JTable reachTable = new JTable(reachTableModel);
+    private final JLabel reachTraceHeaderLabel = new JLabel();
+    private final JTextArea reachTraceArea = monoArea();
+    private final JLabel reachSummaryLabel = new JLabel();
+    private List<UnifiedReachabilityAnalyzer.WitnessPath> currentWitnessPaths = Collections.emptyList();
+
+    // Tab 3: Jimple IR & Dataflow Inspector
+    private final JLabel dataflowBannerLabel = new JLabel();
+    private final JButton analyzeMethodBtn;
+    private final JLabel capBlocks = new JLabel();
+    private final JLabel capUnits = new JLabel();
+    private final JLabel capBranches = new JLabel();
+    private final JLabel capLoops = new JLabel();
+    private final JLabel capComplexity = new JLabel();
+    private final JLabel capDeadStores = new JLabel();
+    private final JLabel metricBlocksVal = metricValueLabel("—");
+    private final JLabel metricUnitsVal = metricValueLabel("—");
+    private final JLabel metricBranchesVal = metricValueLabel("—");
+    private final JLabel metricLoopsVal = metricValueLabel("—");
+    private final JLabel metricComplexityVal = metricValueLabel("—");
+    private final JLabel metricDeadStoresVal = metricValueLabel("—");
+    private final JTabbedPane dataflowInnerTabs = new JTabbedPane();
+    private final DefaultTableModel dataflowTableModel = new DefaultTableModel(
+            new Object[]{"#", "Line", "Kind", "Jimple", "Live-In", "Live-Out", "Def-Use", "Flag"}, 0) {
+        @Override
+        public boolean isCellEditable(int row, int column) {
+            return false;
+        }
+    };
+    private final JTable dataflowTable = new JTable(dataflowTableModel);
+    private final JTextArea rawJimpleArea = monoArea();
+    private final JTextArea classStructureArea = monoArea();
+
+    // Tab 4: Overview & AI Report
+    private final JLabel capOvNodes = new JLabel();
+    private final JLabel capOvEdges = new JLabel();
+    private final JLabel capOvCycles = new JLabel();
+    private final JLabel capOvUnreachable = new JLabel();
+    private final JLabel ovNodesVal = metricValueLabel("0");
+    private final JLabel ovEdgesVal = metricValueLabel("0");
+    private final JLabel ovCyclesVal = metricValueLabel("0");
+    private final JLabel ovUnreachableVal = metricValueLabel("0");
+    private final JLabel reportDetailLabel = new JLabel();
+    private final JComboBox<CallGraphDetailLevel> reportDetailCombo =
+            new JComboBox<>(CallGraphDetailLevel.values());
+    private final JButton copyMdBtn = WorkbenchTheme.subtleButton("", null);
+    private final JButton exportBundleBtn;
+    private final JTextArea aiReportPreviewArea = monoArea();
+
+    // Right Inspector Drawer
+    private final JLabel inspectorHeaderLabel = new JLabel();
+    private final JTabbedPane inspectorTabs = new JTabbedPane();
+    private final JTextArea inspectorDetailsArea = monoArea();
+    private final JLabel callersHeaderLabel = new JLabel();
+    private final DefaultListModel<String> callersModel = new DefaultListModel<>();
+    private final JList<String> callersList = new JList<>(callersModel);
+    private final JLabel calleesHeaderLabel = new JLabel();
+    private final DefaultListModel<String> calleesModel = new DefaultListModel<>();
+    private final JList<String> calleesList = new JList<>(calleesModel);
+    private final JTextArea nodeAiContextArea = monoArea();
+    private final JButton copyNodeCtxBtn = WorkbenchTheme.subtleButton("", null);
+
+    // Status Bar
+    private final JLabel statusLabel = new JLabel();
+    private final JProgressBar progressBar = new JProgressBar();
+    private final JLabel engineMetaLabel = new JLabel();
+
+    // Styled surface panels tracked for clean Light/Dark re-theming
+    private final List<JPanel> surfacePanels = new ArrayList<>();
+
+    // Active State
+    private WorkspaceScanner.WorkspaceIndex workspaceIndex;
+    private CallGraphSnapshot activeSnapshot;
+    private GraphView activeView;
+
+    public StaticAnalysisWorkbenchPanel() {
+        this(null, null);
+    }
+
+    public StaticAnalysisWorkbenchPanel(String initialClassPath, CallGraphSnapshot initialSnapshot) {
+        super(new BorderLayout(0, 0));
+        if (initialClassPath != null && !initialClassPath.trim().isEmpty()) {
+            workspacePathField.setText(initialClassPath.trim());
+        }
+
+        this.runPrimaryBtn = WorkbenchTheme.primaryButton(
+                "", WorkbenchTheme.icon(WorkbenchTheme.VectorIconKind.PLAY, 14, Color.WHITE));
+        this.langToggleBtn = WorkbenchTheme.subtleButton("", null);
+        this.themeToggleBtn = WorkbenchTheme.subtleButton(
+                "", WorkbenchTheme.icon(WorkbenchTheme.VectorIconKind.THEME, 15, null));
+        this.browseBtn = WorkbenchTheme.subtleButton(
+                "", WorkbenchTheme.icon(WorkbenchTheme.VectorIconKind.FOLDER, 14, null));
+        this.scanBtn = WorkbenchTheme.subtleButton("", null);
+        this.fitBtn = WorkbenchTheme.subtleButton(
+                "", WorkbenchTheme.icon(WorkbenchTheme.VectorIconKind.FIT, 13, null));
+        this.orientBtn = WorkbenchTheme.subtleButton(
+                "LR/TB", WorkbenchTheme.icon(WorkbenchTheme.VectorIconKind.LAYOUT, 13, null));
+        this.exportPngBtn = WorkbenchTheme.subtleButton(
+                "PNG", WorkbenchTheme.icon(WorkbenchTheme.VectorIconKind.EXPORT, 13, null));
+        this.findPathsBtn = WorkbenchTheme.primaryButton(
+                "", WorkbenchTheme.icon(WorkbenchTheme.VectorIconKind.PATH, 14, Color.WHITE));
+        this.analyzeMethodBtn = WorkbenchTheme.primaryButton(
+                "", WorkbenchTheme.icon(WorkbenchTheme.VectorIconKind.CODE, 14, Color.WHITE));
+        this.exportBundleBtn = WorkbenchTheme.primaryButton(
+                "", WorkbenchTheme.icon(WorkbenchTheme.VectorIconKind.EXPORT, 14, Color.WHITE));
+
+        for (WorkspaceScanner.PresetCase preset : WorkspaceScanner.builtInPresets()) {
+            presetCombo.addItem(preset);
+        }
+        presetCombo.setRenderer(new PresetRenderer());
+        reachModeCombo.setRenderer(new ReachModeRenderer());
+        cgGranularityCombo.setSelectedItem(CallGraphGranularity.METHOD);
+        reportDetailCombo.setSelectedItem(CallGraphDetailLevel.STANDARD);
+
+        setOpaque(true);
+        setBackground(WorkbenchTheme.palette().appBg);
+        add(buildTwoRowHeader(), BorderLayout.NORTH);
+        add(buildMainSplitWorkspace(), BorderLayout.CENTER);
+        add(buildStatusBar(), BorderLayout.SOUTH);
+
+        applyLanguageTexts();
+        installInteractions();
+        installFileDropSupport();
+        I18n.addListener(this::applyLanguageTexts);
+
+        if (initialSnapshot != null) {
+            loadCallGraphSnapshot(initialSnapshot);
+        }
+        if (new File(workspacePathField.getText().trim()).exists() && !GraphicsEnvironment.isHeadless()) {
+            SwingUtilities.invokeLater(() -> {
+                scanWorkspaceAsync(false);
+                if (initialSnapshot == null) {
+                    runActiveGraphModeAsync();
+                }
+            });
+        }
+    }
+
+    public CallGraphCanvas getCanvas() {
+        return canvas;
+    }
+
+    public GraphView getActiveView() {
+        return activeView;
+    }
+
+    public CallGraphSnapshot getActiveSnapshot() {
+        return activeSnapshot;
+    }
+
+    public void loadCallGraphSnapshot(CallGraphSnapshot snapshot) {
+        if (snapshot == null) {
+            return;
+        }
+        this.activeSnapshot = snapshot;
+        this.activeGraphMode = StudioGraphMode.CALL_GRAPH;
+        this.modeCgBtn.setSelected(true);
+        if (snapshot.getMetadata().getClassPath() != null && !snapshot.getMetadata().getClassPath().isEmpty()) {
+            workspacePathField.setText(snapshot.getMetadata().getClassPath());
+        }
+        if (snapshot.getMetadata().getEntryClass() != null) {
+            entryClassField.setText(snapshot.getMetadata().getEntryClass());
+        }
+        if (snapshot.getMetadata().getEntryMethod() != null) {
+            sourceMethodField.setText(snapshot.getMetadata().getEntryMethod());
+        }
+        rebuildCallGraphViewFromSnapshot();
+        refreshOverviewTab();
+    }
+
+    public void loadDataFlowSnapshot(DataFlowAnalyzer.MethodDataFlowSnapshot df, ClassInfo classInfo) {
+        populateDataFlowTab(df, classInfo);
+    }
+
+    public void loadWorkspaceIndex(WorkspaceScanner.WorkspaceIndex index) {
+        this.workspaceIndex = index;
+        rebuildExplorerTree();
+        if (index != null) {
+            statusLabel.setText(I18n.t(
+                    String.format("已索引 %d 个包、%d 个类、%d 个方法 (%d ms)",
+                            index.getPackages().size(), index.getClasses().size(),
+                            index.getMethods().size(), index.getScanDurationMs()),
+                    String.format("Indexed %d packages, %d classes, %d methods (%d ms)",
+                            index.getPackages().size(), index.getClasses().size(),
+                            index.getMethods().size(), index.getScanDurationMs())));
+        }
+    }
+
+    public void selectStudioTab(int index) {
+        if (index >= 0 && index < centerTabs.getTabCount()) {
+            centerTabs.setSelectedIndex(index);
+        }
+    }
+
+    // ────────────────────────── Live Bilingual Localization ──────────────────────────
+
+    public void applyLanguageTexts() {
+        brandTitleLabel.setText("TestCaseDroid Studio");
+        brandSubtitleLabel.setText(I18n.t(
+                "基于 Soot 4.7.1 的 Java 静态分析与可视化工作台",
+                "Soot 4.7.1 Java Program Static Analysis Workbench"));
+        algHeaderLabel.setText(I18n.t("调用图算法:", "CG Alg:"));
+        runPrimaryBtn.setText(I18n.t("开始分析", "Run Analysis"));
+        langToggleBtn.setText(I18n.t("EN / 中文", "中文 / EN"));
+        langToggleBtn.setToolTipText(I18n.t("切换界面语言为英文 (Switch to English)", "Switch UI language to Chinese (切换中文)"));
+        themeToggleBtn.setText(WorkbenchTheme.isDark()
+                ? I18n.t("浅色主题", "Light Theme")
+                : I18n.t("深色主题", "Dark Theme"));
+
+        pathHeaderLabel.setText(I18n.t("类路径 / JAR:", "Classpath / JAR:"));
+        WorkbenchTheme.applyPlaceholder(workspacePathField, I18n.t(
+                "选择 target/classes 目录、项目目录或 .jar 文件（支持拖拽）",
+                "Path to target/classes, project dir, or .jar (drag & drop supported)"));
+        browseBtn.setText(I18n.t("浏览...", "Browse..."));
+        scanBtn.setText(I18n.t("扫描类库", "Scan"));
+        scanBtn.setToolTipText(I18n.t("扫描并索引工作区中所有包、类与方法", "Scan all packages, classes, and methods"));
+        presetHeaderLabel.setText(I18n.t("内置示例:", "Preset:"));
+
+        explorerSectionLabel.setText(I18n.t("工作区类与方法导航", "WORKSPACE EXPLORER"));
+        WorkbenchTheme.applyPlaceholder(treeFilterField, I18n.t("搜索类名、方法名或签名...", "Filter classes & methods..."));
+        useSourceBtn.setText(I18n.t("设为起点", "-> Source"));
+        useSourceBtn.setToolTipText(I18n.t("将选中方法设为入口 / 起点 (Source)", "Use selected method as Entry / Source"));
+        useSinkBtn.setText(I18n.t("设为汇点", "-> Sink"));
+        useSinkBtn.setToolTipText(I18n.t("将选中方法设为目标汇点 (Sink)", "Use selected method as Target / Sink"));
+        inspectDfQuickBtn.setText(I18n.t("数据流", "Dataflow"));
+        inspectDfQuickBtn.setToolTipText(I18n.t("分析选中方法的 Jimple IR 与数据流", "Inspect Jimple IR & Dataflow"));
+
+        scopeSectionLabel.setText(I18n.t("分析目标与范围配置", "ANALYSIS TARGETS & SCOPE"));
+        entryClassLabel.setText(I18n.t("入口类 (Entry Class)", "Entry Class"));
+        sourceMethodLabel.setText(I18n.t("源 / 入口方法 (Source Method)", "Source / Entry Method"));
+        targetMethodLabel.setText(I18n.t("目标 / 汇点方法 (Target / Sink)", "Target / Sink Method"));
+        granularityLabel.setText(I18n.t("调用图展示粒度", "CG Granularity"));
+        maxDepthLabel.setText(I18n.t("最大深度", "Max Depth"));
+        maxNodesLabel.setText(I18n.t("最大节点数", "Max Nodes"));
+        includeLibrariesBox.setText(I18n.t("包含 JDK / 第三方库方法", "Include JDK / library methods"));
+        includeConstructorsBox.setText(I18n.t("包含构造器 (<init> / <clinit>)", "Include constructors (<init>/<clinit>)"));
+        includeExceptionEdgesBox.setText(I18n.t("包含 CFG 异常控制流边", "Include CFG exception edges"));
+
+        menuAnalyzeCg.setText(I18n.t("从该方法构建调用图 (CG)", "Analyze Call Graph from Method"));
+        menuViewCfg.setText(I18n.t("查看控制流图 (CFG)", "View Control Flow Graph (CFG)"));
+        menuViewIcfg.setText(I18n.t("查看过程间控制流图 (ICFG)", "View Interprocedural CFG (ICFG)"));
+        menuInspectJimple.setText(I18n.t("检查 Jimple IR 与数据流", "Inspect Jimple IR & Dataflow"));
+        menuSetSource.setText(I18n.t("设为可达性起点 (Source)", "Set as Reachability Source"));
+        menuSetSink.setText(I18n.t("设为可达性汇点 (Sink)", "Set as Reachability Sink (Target)"));
+        menuFindCallers.setText(I18n.t("反查所有可达此汇点的入口链", "Find All Callers Reaching This Sink"));
+
+        if (centerTabs.getTabCount() == 4) {
+            centerTabs.setTitleAt(0, I18n.t("交互式图画布", "Graph Studio"));
+            centerTabs.setTitleAt(1, I18n.t("可达性与漏洞路径", "Reachability & Impact"));
+            centerTabs.setTitleAt(2, I18n.t("Jimple 与数据流", "Jimple & Dataflow"));
+            centerTabs.setTitleAt(3, I18n.t("全局概览与 AI 报告", "Overview & AI Reports"));
+        }
+
+        modeCgBtn.setText(I18n.t("调用图 CG", "CG"));
+        modeCfgUnitBtn.setText(I18n.t("CFG 语句", "CFG Stmts"));
+        modeCfgBlockBtn.setText(I18n.t("CFG 基本块", "CFG Blocks"));
+        modeIcfgBtn.setText(I18n.t("过程间 ICFG", "ICFG"));
+        WorkbenchTheme.applyPlaceholder(canvasSearchField, I18n.t("画布节点检索...", "Highlight node..."));
+        clearPathBtn.setText(I18n.t("清除高亮", "Clear Path"));
+        fitBtn.setText(I18n.t("自适应", "Fit"));
+        orientBtn.setToolTipText(I18n.t("切换水平 (LR) / 垂直 (TB) 分层布局", "Toggle Left-to-Right / Top-to-Bottom layout"));
+        minimapToggle.setText(I18n.t("小地图", "Minimap"));
+
+        reachEngineLabel.setText(I18n.t("可达性引擎:", "Engine:"));
+        swapSourceSinkBtn.setText(I18n.t("交换起点 <-> 汇点", "Swap Source <-> Sink"));
+        findPathsBtn.setText(I18n.t("搜索可达路径", "Find Paths"));
+        highlightOnGraphBtn.setText(I18n.t("在图画布中高亮该路径", "Highlight on Graph"));
+        reachTraceHeaderLabel.setText(I18n.t("选中路径详情 — 调用链与语句证据", "SELECTED WITNESS PATH — CALL CHAIN & EVIDENCE"));
+        if (currentWitnessPaths.isEmpty()) {
+            reachSummaryLabel.setText(I18n.t(
+                    "支持正/逆向调用链搜索，或选择“未知源 (任意入口 -> 汇点)”自动定位漏洞触发链路。",
+                    "Query source -> sink paths or select Unknown-Source to discover all entry callers reaching a sink."));
+        }
+        reachTableModel.setColumnIdentifiers(new Object[]{
+                "#",
+                I18n.t("跳数", "Hops"),
+                I18n.t("见证调用链 / 控制流路径摘要", "Witness Call / Control Chain")});
+        reachTable.getColumnModel().getColumn(0).setMaxWidth(54);
+        reachTable.getColumnModel().getColumn(1).setMaxWidth(76);
+
+        dataflowBannerLabel.setText(I18n.t(
+                "方法内 Jimple 中间表示、活跃变量（LiveIn/LiveOut）、到达定值（Def-Use）与死存储检测",
+                "Intra-procedural Jimple IR, Live Variables, Reaching Definitions & Dead Store Detector"));
+        analyzeMethodBtn.setText(I18n.t("分析当前源方法", "Analyze Source Method"));
+        capBlocks.setText(I18n.t("基本块数", "BASIC BLOCKS"));
+        capUnits.setText(I18n.t("Jimple 语句数", "JIMPLE UNITS"));
+        capBranches.setText(I18n.t("条件分支", "BRANCHES"));
+        capLoops.setText(I18n.t("循环回边", "LOOP EDGES"));
+        capComplexity.setText(I18n.t("圈复杂度 CC", "CYCLOMATIC CC"));
+        capDeadStores.setText(I18n.t("死存储告警", "DEAD STORES"));
+        if (dataflowInnerTabs.getTabCount() == 3) {
+            dataflowInnerTabs.setTitleAt(0, I18n.t("逐语句数据流表 (LiveIn / LiveOut / Def-Use)", "Dataflow Table (LiveIn / LiveOut / Def-Use)"));
+            dataflowInnerTabs.setTitleAt(1, I18n.t("原始 Jimple IR 代码", "Raw Jimple IR"));
+            dataflowInnerTabs.setTitleAt(2, I18n.t("静态类结构与常量字段", "Static Class Structure & Fields"));
+        }
+        dataflowTableModel.setColumnIdentifiers(new Object[]{
+                "#",
+                I18n.t("行号", "Line"),
+                I18n.t("类型", "Kind"),
+                I18n.t("Jimple 语句", "Jimple Statement"),
+                "Live-In",
+                "Live-Out",
+                I18n.t("Def-Use 定值链", "Def-Use Chains"),
+                I18n.t("状态", "Status")});
+        dataflowTable.getColumnModel().getColumn(0).setMaxWidth(46);
+        dataflowTable.getColumnModel().getColumn(1).setMaxWidth(58);
+        dataflowTable.getColumnModel().getColumn(2).setPreferredWidth(96);
+        dataflowTable.getColumnModel().getColumn(3).setPreferredWidth(270);
+        dataflowTable.getColumnModel().getColumn(7).setPreferredWidth(90);
+
+        capOvNodes.setText(I18n.t("可达方法节点", "REACHABLE NODES"));
+        capOvEdges.setText(I18n.t("调用边总数", "CALL EDGES"));
+        capOvCycles.setText(I18n.t("递归强连通分量", "RECURSIVE CYCLES"));
+        capOvUnreachable.setText(I18n.t("未触达应用方法", "UNREACHABLE METHODS"));
+        reportDetailLabel.setText(I18n.t("AI 报告详略档位:", "AI Report Detail Level:"));
+        copyMdBtn.setText(I18n.t("复制 Markdown 报告", "Copy Markdown"));
+        exportBundleBtn.setText(I18n.t("导出完整 AI 报告包...", "Export AI Bundle..."));
+
+        inspectorHeaderLabel.setText(I18n.t("节点与上下游检查器", "NODE & NEIGHBOR INSPECTOR"));
+        if (inspectorTabs.getTabCount() == 3) {
+            inspectorTabs.setTitleAt(0, I18n.t("属性详情", "Properties"));
+            inspectorTabs.setTitleAt(1, I18n.t("上下游调用", "Neighbors"));
+            inspectorTabs.setTitleAt(2, I18n.t("AI 上下文", "AI Prompt"));
+        }
+        callersHeaderLabel.setText(I18n.t("上游调用方 / 前驱（双击跳转）", "Incoming Callers / Predecessors (double-click)"));
+        calleesHeaderLabel.setText(I18n.t("下游被调方 / 后继（双击跳转）", "Outgoing Callees / Successors (double-click)"));
+        copyNodeCtxBtn.setText(I18n.t("复制该节点 AI 上下文", "Copy Node AI Prompt"));
+
+        if (statusLabel.getText() == null || statusLabel.getText().isEmpty()
+                || statusLabel.getText().startsWith("Ready") || statusLabel.getText().startsWith("就绪")) {
+            statusLabel.setText(I18n.t(
+                    "就绪  •  选择类目录或 JAR（支持自动识别 target/classes），点击“开始分析”即可构建视图",
+                    "Ready  •  Select a classes folder or JAR and click Run Analysis"));
+        }
+
+        presetCombo.repaint();
+        reachModeCombo.repaint();
+        canvas.repaint();
+        revalidate();
+        repaint();
+    }
+
+    // ────────────────────────── UI Construction ──────────────────────────
+
+    private JComponent buildTwoRowHeader() {
+        WorkbenchTheme.Palette p = WorkbenchTheme.palette();
+        JPanel headerWrap = registerSurface(new JPanel(new BorderLayout(0, 8)));
+        headerWrap.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createMatteBorder(0, 0, 1, 0, p.border),
+                BorderFactory.createEmptyBorder(10, 16, 10, 16)));
+
+        // Row 1: Brand + Primary Actions + Language/Theme Switchers
+        JPanel topRow = new JPanel(new BorderLayout(12, 0));
+        topRow.setOpaque(false);
+
+        JPanel brand = new JPanel(new FlowLayout(FlowLayout.LEFT, 10, 0));
+        brand.setOpaque(false);
+        brand.add(new JLabel(WorkbenchTheme.icon(WorkbenchTheme.VectorIconKind.BRAND, 30, null)));
+        JPanel titles = new JPanel();
+        titles.setOpaque(false);
+        titles.setLayout(new BoxLayout(titles, BoxLayout.Y_AXIS));
+        brandTitleLabel.setFont(WorkbenchTheme.uiFont(Font.BOLD, 16f));
+        brandSubtitleLabel.setFont(WorkbenchTheme.uiFont(Font.PLAIN, 11.5f));
+        titles.add(brandTitleLabel);
+        titles.add(brandSubtitleLabel);
+        brand.add(titles);
+        topRow.add(brand, BorderLayout.WEST);
+
+        JPanel actions = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
+        actions.setOpaque(false);
+        algHeaderLabel.setFont(WorkbenchTheme.uiFont(Font.BOLD, 12f));
+        actions.add(algHeaderLabel);
+        algorithmCombo.setPreferredSize(new Dimension(92, 30));
+        actions.add(algorithmCombo);
+        actions.add(runPrimaryBtn);
+        actions.add(langToggleBtn);
+        actions.add(themeToggleBtn);
+        topRow.add(actions, BorderLayout.EAST);
+
+        // Row 2: Classpath / JAR input + Browse + Scan + Preset selector
+        JPanel pathRow = new JPanel(new GridBagLayout());
+        pathRow.setOpaque(false);
+        GridBagConstraints gbc = new GridBagConstraints();
+        gbc.gridy = 0;
+        gbc.insets = new Insets(0, 0, 0, 8);
+        gbc.fill = GridBagConstraints.HORIZONTAL;
+
+        gbc.gridx = 0;
+        gbc.weightx = 0;
+        pathHeaderLabel.setFont(WorkbenchTheme.uiFont(Font.BOLD, 12f));
+        pathRow.add(pathHeaderLabel, gbc);
+
+        gbc.gridx = 1;
+        gbc.weightx = 1.0;
+        workspacePathField.setPreferredSize(new Dimension(320, 30));
+        pathRow.add(workspacePathField, gbc);
+
+        gbc.gridx = 2;
+        gbc.weightx = 0;
+        pathRow.add(browseBtn, gbc);
+
+        gbc.gridx = 3;
+        pathRow.add(scanBtn, gbc);
+
+        gbc.gridx = 4;
+        gbc.insets = new Insets(0, 8, 0, 6);
+        presetHeaderLabel.setFont(WorkbenchTheme.uiFont(Font.BOLD, 12f));
+        pathRow.add(presetHeaderLabel, gbc);
+
+        gbc.gridx = 5;
+        gbc.insets = new Insets(0, 0, 0, 0);
+        presetCombo.setPreferredSize(new Dimension(245, 30));
+        pathRow.add(presetCombo, gbc);
+
+        headerWrap.add(topRow, BorderLayout.NORTH);
+        headerWrap.add(pathRow, BorderLayout.SOUTH);
+        return headerWrap;
+    }
+
+    private JComponent buildMainSplitWorkspace() {
+        centerTabs.setFont(WorkbenchTheme.uiFont(Font.BOLD, 12.5f));
+        centerTabs.addTab("Graph Studio",
+                WorkbenchTheme.icon(WorkbenchTheme.VectorIconKind.LAYOUT, 14, null),
+                buildGraphStudioTab());
+        centerTabs.addTab("Reachability",
+                WorkbenchTheme.icon(WorkbenchTheme.VectorIconKind.PATH, 14, null),
+                buildReachabilityTab());
+        centerTabs.addTab("Dataflow",
+                WorkbenchTheme.icon(WorkbenchTheme.VectorIconKind.CODE, 14, null),
+                buildDataflowTab());
+        centerTabs.addTab("Overview",
+                WorkbenchTheme.icon(WorkbenchTheme.VectorIconKind.EXPORT, 14, null),
+                buildOverviewTab());
+
+        JSplitPane centerAndRight = new JSplitPane(
+                JSplitPane.HORIZONTAL_SPLIT, centerTabs, buildRightInspector());
+        centerAndRight.setResizeWeight(0.76);
+        centerAndRight.setDividerLocation(860);
+        centerAndRight.setContinuousLayout(true);
+        centerAndRight.setBorder(BorderFactory.createEmptyBorder());
+
+        JSplitPane mainSplit = new JSplitPane(
+                JSplitPane.HORIZONTAL_SPLIT, buildLeftExplorerSidebar(), centerAndRight);
+        mainSplit.setResizeWeight(0.0);
+        mainSplit.setDividerLocation(315);
+        mainSplit.setContinuousLayout(true);
+        mainSplit.setBorder(BorderFactory.createEmptyBorder(8, 10, 8, 10));
+        return mainSplit;
+    }
+
+    private JComponent buildLeftExplorerSidebar() {
+        // Upper pane: Class & Method Tree
+        JPanel treeCard = registerSurface(new JPanel(new BorderLayout(0, 6)));
+        treeCard.setBorder(BorderFactory.createEmptyBorder(10, 10, 8, 10));
+
+        JPanel treeHeader = new JPanel(new BorderLayout(0, 5));
+        treeHeader.setOpaque(false);
+        styleSectionHeader(explorerSectionLabel);
+        treeHeader.add(explorerSectionLabel, BorderLayout.NORTH);
+        treeHeader.add(treeFilterField, BorderLayout.CENTER);
+        treeCard.add(treeHeader, BorderLayout.NORTH);
+
+        workspaceTree.setRootVisible(false);
+        workspaceTree.setShowsRootHandles(true);
+        workspaceTree.setCellRenderer(new ExplorerTreeRenderer());
+        JScrollPane treeScroll = new JScrollPane(workspaceTree);
+        treeCard.add(treeScroll, BorderLayout.CENTER);
+
+        JPanel quickBtns = new JPanel(new GridLayout(1, 3, 5, 0));
+        quickBtns.setOpaque(false);
+        quickBtns.add(useSourceBtn);
+        quickBtns.add(useSinkBtn);
+        quickBtns.add(inspectDfQuickBtn);
+        treeCard.add(quickBtns, BorderLayout.SOUTH);
+
+        // Lower pane: Analysis Targets & Scope using GridBagLayout inside JScrollPane (zero clipping!)
+        JPanel formPanel = registerSurface(new JPanel(new GridBagLayout()));
+        formPanel.setBorder(BorderFactory.createEmptyBorder(10, 10, 10, 10));
+        GridBagConstraints gbc = new GridBagConstraints();
+        gbc.gridx = 0;
+        gbc.weightx = 1.0;
+        gbc.fill = GridBagConstraints.HORIZONTAL;
+        gbc.anchor = GridBagConstraints.NORTHWEST;
+        int row = 0;
+
+        styleSectionHeader(scopeSectionLabel);
+        gbc.gridy = row++;
+        gbc.insets = new Insets(0, 0, 6, 0);
+        formPanel.add(scopeSectionLabel, gbc);
+
+        row = addFormField(formPanel, gbc, row, entryClassLabel, entryClassField);
+        row = addFormField(formPanel, gbc, row, sourceMethodLabel, sourceMethodField);
+        row = addFormField(formPanel, gbc, row, targetMethodLabel, targetMethodField);
+        row = addFormField(formPanel, gbc, row, granularityLabel, cgGranularityCombo);
+
+        JPanel boundsGrid = new JPanel(new GridLayout(1, 2, 8, 0));
+        boundsGrid.setOpaque(false);
+        boundsGrid.add(labeledControl(maxDepthLabel, maxDepthSpinner));
+        boundsGrid.add(labeledControl(maxNodesLabel, maxNodesSpinner));
+        gbc.gridy = row++;
+        gbc.insets = new Insets(2, 0, 6, 0);
+        formPanel.add(boundsGrid, gbc);
+
+        for (JCheckBox cb : new JCheckBox[]{includeLibrariesBox, includeConstructorsBox, includeExceptionEdgesBox}) {
+            cb.setOpaque(false);
+            cb.setFont(WorkbenchTheme.uiFont(Font.PLAIN, 11.5f));
+            gbc.gridy = row++;
+            gbc.insets = new Insets(1, 0, 1, 0);
+            formPanel.add(cb, gbc);
+        }
+
+        // Push form items cleanly to top
+        gbc.gridy = row;
+        gbc.weighty = 1.0;
+        JPanel spacer = new JPanel();
+        spacer.setOpaque(false);
+        formPanel.add(spacer, gbc);
+
+        JScrollPane scopeScroll = new JScrollPane(formPanel);
+        scopeScroll.setHorizontalScrollBarPolicy(JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
+
+        JSplitPane leftSplit = new JSplitPane(JSplitPane.VERTICAL_SPLIT, treeCard, scopeScroll);
+        leftSplit.setResizeWeight(0.54);
+        leftSplit.setDividerLocation(390);
+        leftSplit.setContinuousLayout(true);
+        leftSplit.setPreferredSize(new Dimension(310, 720));
+        return leftSplit;
+    }
+
+    private int addFormField(JPanel panel, GridBagConstraints gbc, int row, JLabel label, JComponent field) {
+        label.setFont(WorkbenchTheme.uiFont(Font.PLAIN, 11.5f));
+        gbc.gridy = row++;
+        gbc.weighty = 0;
+        gbc.insets = new Insets(2, 0, 2, 0);
+        panel.add(label, gbc);
+
+        gbc.gridy = row++;
+        gbc.insets = new Insets(0, 0, 5, 0);
+        panel.add(field, gbc);
+        return row;
+    }
+
+    private JComponent labeledControl(JLabel label, JComponent control) {
+        JPanel p = new JPanel(new BorderLayout(0, 2));
+        p.setOpaque(false);
+        label.setFont(WorkbenchTheme.uiFont(Font.PLAIN, 11.5f));
+        p.add(label, BorderLayout.NORTH);
+        p.add(control, BorderLayout.CENTER);
+        return p;
+    }
+
+    private JComponent buildGraphStudioTab() {
+        JPanel tab = new JPanel(new BorderLayout(0, 6));
+        tab.setOpaque(false);
+        tab.setBorder(BorderFactory.createEmptyBorder(6, 4, 0, 4));
+
+        JPanel hud = registerSurface(new JPanel(new BorderLayout(8, 4)));
+        hud.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createLineBorder(WorkbenchTheme.palette().border),
+                BorderFactory.createEmptyBorder(6, 8, 6, 8)));
+
+        JPanel modeStrip = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 0));
+        modeStrip.setOpaque(false);
+        ButtonGroup bg = new ButtonGroup();
+        for (JToggleButton btn : new JToggleButton[]{modeCgBtn, modeCfgUnitBtn, modeCfgBlockBtn, modeIcfgBtn}) {
+            btn.setFont(WorkbenchTheme.uiFont(Font.BOLD, 11.5f));
+            btn.setFocusPainted(false);
+            btn.putClientProperty("JButton.buttonType", "roundRect");
+            bg.add(btn);
+            modeStrip.add(btn);
+        }
+        hud.add(modeStrip, BorderLayout.WEST);
+
+        JPanel searchWrap = new JPanel(new FlowLayout(FlowLayout.CENTER, 6, 0));
+        searchWrap.setOpaque(false);
+        searchWrap.add(canvasSearchField);
+        searchWrap.add(clearPathBtn);
+        hud.add(searchWrap, BorderLayout.CENTER);
+
+        JPanel tools = new JPanel(new FlowLayout(FlowLayout.RIGHT, 4, 0));
+        tools.setOpaque(false);
+        JButton zoomOutBtn = WorkbenchTheme.subtleButton("-", null);
+        zoomOutBtn.addActionListener(e -> canvas.setZoom(canvas.getZoom() / 1.18));
+        JButton zoomInBtn = WorkbenchTheme.subtleButton("+", null);
+        zoomInBtn.addActionListener(e -> canvas.setZoom(canvas.getZoom() * 1.18));
+        minimapToggle.setOpaque(false);
+        minimapToggle.setFont(WorkbenchTheme.uiFont(Font.PLAIN, 11.5f));
+
+        tools.add(fitBtn);
+        tools.add(resetZoomBtn);
+        tools.add(zoomOutBtn);
+        tools.add(zoomInBtn);
+        tools.add(orientBtn);
+        tools.add(minimapToggle);
+        tools.add(exportPngBtn);
+        tools.add(exportDotBtn);
+        hud.add(tools, BorderLayout.EAST);
+
+        tab.add(hud, BorderLayout.NORTH);
+
+        // Pure, standard JScrollPane with SIMPLE_SCROLL_MODE (zero JLayeredPane smearing!)
+        JScrollPane scroll = new JScrollPane(canvas);
+        scroll.getViewport().setScrollMode(JViewport.SIMPLE_SCROLL_MODE);
+        scroll.getViewport().addChangeListener(e -> canvas.repaint());
+        scroll.getVerticalScrollBar().setUnitIncrement(26);
+        scroll.getHorizontalScrollBar().setUnitIncrement(26);
+        tab.add(scroll, BorderLayout.CENTER);
+        return tab;
+    }
+
+    private JComponent buildReachabilityTab() {
+        JPanel tab = new JPanel(new BorderLayout(0, 8));
+        tab.setOpaque(false);
+        tab.setBorder(BorderFactory.createEmptyBorder(8, 4, 0, 4));
+
+        JPanel bar = registerSurface(new JPanel(new BorderLayout(10, 6)));
+        bar.setBorder(WorkbenchTheme.cardBorder());
+
+        JPanel controls = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
+        controls.setOpaque(false);
+        reachEngineLabel.setFont(WorkbenchTheme.uiFont(Font.BOLD, 12f));
+        controls.add(reachEngineLabel);
+        reachModeCombo.setPreferredSize(new Dimension(270, 30));
+        controls.add(reachModeCombo);
+        controls.add(swapSourceSinkBtn);
+        controls.add(findPathsBtn);
+        controls.add(highlightOnGraphBtn);
+
+        bar.add(controls, BorderLayout.NORTH);
+        reachSummaryLabel.setFont(WorkbenchTheme.uiFont(Font.PLAIN, 12f));
+        bar.add(reachSummaryLabel, BorderLayout.SOUTH);
+        tab.add(bar, BorderLayout.NORTH);
+
+        reachTable.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
+
+        JPanel traceCard = registerSurface(new JPanel(new BorderLayout(0, 4)));
+        traceCard.setBorder(BorderFactory.createEmptyBorder(6, 6, 6, 6));
+        styleSectionHeader(reachTraceHeaderLabel);
+        traceCard.add(reachTraceHeaderLabel, BorderLayout.NORTH);
+        traceCard.add(new JScrollPane(reachTraceArea), BorderLayout.CENTER);
+
+        JSplitPane split = new JSplitPane(
+                JSplitPane.VERTICAL_SPLIT, new JScrollPane(reachTable), traceCard);
+        split.setResizeWeight(0.48);
+        split.setDividerLocation(280);
+        tab.add(split, BorderLayout.CENTER);
+        return tab;
+    }
+
+    private JComponent buildDataflowTab() {
+        JPanel tab = new JPanel(new BorderLayout(0, 8));
+        tab.setOpaque(false);
+        tab.setBorder(BorderFactory.createEmptyBorder(8, 4, 0, 4));
+
+        JPanel north = new JPanel(new BorderLayout(0, 8));
+        north.setOpaque(false);
+
+        JPanel actionStrip = registerSurface(new JPanel(new BorderLayout(8, 0)));
+        actionStrip.setBorder(WorkbenchTheme.cardBorder());
+        dataflowBannerLabel.setFont(WorkbenchTheme.uiFont(Font.BOLD, 12f));
+        actionStrip.add(dataflowBannerLabel, BorderLayout.WEST);
+        actionStrip.add(analyzeMethodBtn, BorderLayout.EAST);
+        north.add(actionStrip, BorderLayout.NORTH);
+
+        JPanel metricsGrid = new JPanel(new GridLayout(1, 6, 8, 0));
+        metricsGrid.setOpaque(false);
+        metricsGrid.add(kpiCard(capBlocks, metricBlocksVal));
+        metricsGrid.add(kpiCard(capUnits, metricUnitsVal));
+        metricsGrid.add(kpiCard(capBranches, metricBranchesVal));
+        metricsGrid.add(kpiCard(capLoops, metricLoopsVal));
+        metricsGrid.add(kpiCard(capComplexity, metricComplexityVal));
+        metricsGrid.add(kpiCard(capDeadStores, metricDeadStoresVal));
+        north.add(metricsGrid, BorderLayout.CENTER);
+        tab.add(north, BorderLayout.NORTH);
+
+        dataflowTable.setFont(WorkbenchTheme.monoFont(Font.PLAIN, 11.5f));
+        dataflowTable.setDefaultRenderer(Object.class, new DataflowRowRenderer());
+
+        dataflowInnerTabs.addTab("Dataflow Table", new JScrollPane(dataflowTable));
+        dataflowInnerTabs.addTab("Raw Jimple IR", new JScrollPane(rawJimpleArea));
+        dataflowInnerTabs.addTab("Class Structure", new JScrollPane(classStructureArea));
+        tab.add(dataflowInnerTabs, BorderLayout.CENTER);
+        return tab;
+    }
+
+    private JComponent buildOverviewTab() {
+        JPanel tab = new JPanel(new BorderLayout(0, 8));
+        tab.setOpaque(false);
+        tab.setBorder(BorderFactory.createEmptyBorder(8, 4, 0, 4));
+
+        JPanel kpis = new JPanel(new GridLayout(1, 4, 10, 0));
+        kpis.setOpaque(false);
+        kpis.add(kpiCard(capOvNodes, ovNodesVal));
+        kpis.add(kpiCard(capOvEdges, ovEdgesVal));
+        kpis.add(kpiCard(capOvCycles, ovCyclesVal));
+        kpis.add(kpiCard(capOvUnreachable, ovUnreachableVal));
+        tab.add(kpis, BorderLayout.NORTH);
+
+        JPanel body = registerSurface(new JPanel(new BorderLayout(0, 6)));
+        body.setBorder(WorkbenchTheme.cardBorder());
+
+        JPanel toolbar = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
+        toolbar.setOpaque(false);
+        toolbar.add(reportDetailLabel);
+        toolbar.add(reportDetailCombo);
+        toolbar.add(copyMdBtn);
+        toolbar.add(exportBundleBtn);
+
+        body.add(toolbar, BorderLayout.NORTH);
+        body.add(new JScrollPane(aiReportPreviewArea), BorderLayout.CENTER);
+        tab.add(body, BorderLayout.CENTER);
+        return tab;
+    }
+
+    private JComponent buildRightInspector() {
+        JPanel drawer = registerSurface(new JPanel(new BorderLayout(0, 6)));
+        drawer.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createLineBorder(WorkbenchTheme.palette().border),
+                BorderFactory.createEmptyBorder(8, 8, 8, 8)));
+        drawer.setPreferredSize(new Dimension(325, 720));
+
+        styleSectionHeader(inspectorHeaderLabel);
+        drawer.add(inspectorHeaderLabel, BorderLayout.NORTH);
+
+        inspectorTabs.addTab("Properties", new JScrollPane(inspectorDetailsArea));
+
+        callersList.setCellRenderer(new GraphNodeListRenderer());
+        calleesList.setCellRenderer(new GraphNodeListRenderer());
+        JSplitPane relSplit = new JSplitPane(
+                JSplitPane.VERTICAL_SPLIT,
+                wrapListWithHeader(callersHeaderLabel, callersList),
+                wrapListWithHeader(calleesHeaderLabel, calleesList));
+        relSplit.setResizeWeight(0.5);
+        relSplit.setDividerLocation(290);
+        inspectorTabs.addTab("Neighbors", relSplit);
+
+        JPanel aiBox = new JPanel(new BorderLayout(0, 6));
+        aiBox.setOpaque(false);
+        aiBox.add(new JScrollPane(nodeAiContextArea), BorderLayout.CENTER);
+        aiBox.add(copyNodeCtxBtn, BorderLayout.SOUTH);
+        inspectorTabs.addTab("AI Prompt", aiBox);
+
+        drawer.add(inspectorTabs, BorderLayout.CENTER);
+        return drawer;
+    }
+
+    private JComponent buildStatusBar() {
+        JPanel footer = registerSurface(new JPanel(new BorderLayout(12, 0)));
+        footer.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createMatteBorder(1, 0, 0, 0, WorkbenchTheme.palette().border),
+                BorderFactory.createEmptyBorder(6, 14, 6, 14)));
+
+        statusLabel.setFont(WorkbenchTheme.uiFont(Font.PLAIN, 12f));
+        footer.add(statusLabel, BorderLayout.WEST);
+
+        progressBar.setIndeterminate(true);
+        progressBar.setPreferredSize(new Dimension(180, 10));
+        progressBar.setVisible(false);
+        JPanel mid = new JPanel(new FlowLayout(FlowLayout.CENTER, 0, 2));
+        mid.setOpaque(false);
+        mid.add(progressBar);
+        footer.add(mid, BorderLayout.CENTER);
+
+        long usedMb = (Runtime.getRuntime().totalMemory() - Runtime.getRuntime().freeMemory()) / (1024 * 1024);
+        engineMetaLabel.setText("Soot 4.7.1  •  Java " + System.getProperty("java.specification.version")
+                + "  •  Heap " + usedMb + " MB");
+        engineMetaLabel.setFont(WorkbenchTheme.monoFont(Font.PLAIN, 11f));
+        footer.add(engineMetaLabel, BorderLayout.EAST);
+        return footer;
+    }
+
+    // ────────────────────────── Interactions & Async Workers ──────────────────────────
+
+    private void installInteractions() {
+        runPrimaryBtn.addActionListener(e -> runActiveGraphModeAsync());
+        langToggleBtn.addActionListener(e -> I18n.toggleLang());
+        themeToggleBtn.addActionListener(e -> {
+            WorkbenchTheme.toggleTheme();
+            refreshSurfaceThemeColors();
+            applyLanguageTexts();
+        });
+
+        browseBtn.addActionListener(e -> browseWorkspace());
+        scanBtn.addActionListener(e -> scanWorkspaceAsync(true));
+
+        useSourceBtn.addActionListener(e -> assignSelectedTreeMethod(true));
+        useSinkBtn.addActionListener(e -> assignSelectedTreeMethod(false));
+        inspectDfQuickBtn.addActionListener(e -> {
+            assignSelectedTreeMethod(true);
+            runDataflowAnalysisAsync();
+        });
+
+        clearPathBtn.addActionListener(e -> canvas.clearHighlightedPath());
+        fitBtn.addActionListener(e -> canvas.fitToViewport());
+        resetZoomBtn.addActionListener(e -> canvas.resetView());
+        orientBtn.addActionListener(e -> canvas.toggleOrientation());
+        minimapToggle.addActionListener(e -> canvas.setMinimapVisible(minimapToggle.isSelected()));
+        exportPngBtn.addActionListener(e -> exportCanvasPng());
+        exportDotBtn.addActionListener(e -> exportCanvasDot());
+
+        swapSourceSinkBtn.addActionListener(e -> {
+            String tmp = sourceMethodField.getText();
+            sourceMethodField.setText(targetMethodField.getText());
+            targetMethodField.setText(tmp);
+        });
+        findPathsBtn.addActionListener(e -> runReachabilityAsync());
+        highlightOnGraphBtn.addActionListener(e -> highlightSelectedWitnessOnGraph());
+
+        analyzeMethodBtn.addActionListener(e -> runDataflowAnalysisAsync());
+        copyMdBtn.addActionListener(e -> Toolkit.getDefaultToolkit().getSystemClipboard().setContents(
+                new StringSelection(aiReportPreviewArea.getText()), null));
+        exportBundleBtn.addActionListener(e -> exportAiBundle());
+        copyNodeCtxBtn.addActionListener(e -> Toolkit.getDefaultToolkit().getSystemClipboard().setContents(
+                new StringSelection(nodeAiContextArea.getText()), null));
+
+        presetCombo.addActionListener(e -> {
+            WorkspaceScanner.PresetCase preset =
+                    (WorkspaceScanner.PresetCase) presetCombo.getSelectedItem();
+            if (preset != null) {
+                entryClassField.setText(preset.getEntryClass());
+                sourceMethodField.setText(preset.getSourceMethodSignature());
+                targetMethodField.setText(preset.getTargetMethodSignature());
+                algorithmCombo.setSelectedItem(preset.getRecommendedAlgorithm());
+                statusLabel.setText(I18n.t("已加载示例：", "Preset loaded: ") + preset.getTitle());
+            }
+        });
+
+        modeCgBtn.addActionListener(e -> switchGraphMode(StudioGraphMode.CALL_GRAPH));
+        modeCfgUnitBtn.addActionListener(e -> switchGraphMode(StudioGraphMode.CFG_UNIT));
+        modeCfgBlockBtn.addActionListener(e -> switchGraphMode(StudioGraphMode.CFG_BLOCK));
+        modeIcfgBtn.addActionListener(e -> switchGraphMode(StudioGraphMode.ICFG));
+
+        cgGranularityCombo.addActionListener(e -> {
+            if (activeGraphMode == StudioGraphMode.CALL_GRAPH && activeSnapshot != null) {
+                rebuildCallGraphViewFromSnapshot();
+            }
+        });
+        includeLibrariesBox.addActionListener(e -> {
+            if (activeGraphMode == StudioGraphMode.CALL_GRAPH && activeSnapshot != null) {
+                rebuildCallGraphViewFromSnapshot();
+            }
+        });
+        includeConstructorsBox.addActionListener(e -> {
+            if (activeGraphMode == StudioGraphMode.CALL_GRAPH && activeSnapshot != null) {
+                rebuildCallGraphViewFromSnapshot();
+            }
+        });
+        includeExceptionEdgesBox.addActionListener(e -> {
+            if (activeGraphMode == StudioGraphMode.CFG_UNIT || activeGraphMode == StudioGraphMode.CFG_BLOCK) {
+                runActiveGraphModeAsync();
+            }
+        });
+
+        reportDetailCombo.addActionListener(e -> refreshOverviewTab());
+
+        canvasSearchField.getDocument().addDocumentListener(new DocumentListener() {
+            @Override
+            public void insertUpdate(DocumentEvent e) {
+                canvas.setSearchText(canvasSearchField.getText());
+            }
+
+            @Override
+            public void removeUpdate(DocumentEvent e) {
+                canvas.setSearchText(canvasSearchField.getText());
+            }
+
+            @Override
+            public void changedUpdate(DocumentEvent e) {
+                canvas.setSearchText(canvasSearchField.getText());
+            }
+        });
+
+        treeFilterField.getDocument().addDocumentListener(new DocumentListener() {
+            @Override
+            public void insertUpdate(DocumentEvent e) {
+                rebuildExplorerTree();
+            }
+
+            @Override
+            public void removeUpdate(DocumentEvent e) {
+                rebuildExplorerTree();
+            }
+
+            @Override
+            public void changedUpdate(DocumentEvent e) {
+                rebuildExplorerTree();
+            }
+        });
+
+        installExplorerTreeMenuAndClicks();
+
+        canvas.setSelectionListener(this::refreshInspectorForNode);
+        canvas.setDoubleClickListener(nodeId -> {
+            if (activeGraphMode == StudioGraphMode.CALL_GRAPH && nodeId != null && nodeId.startsWith("<")) {
+                sourceMethodField.setText(nodeId);
+                entryClassField.setText(DataFlowAnalyzer.extractClassFromSignature(nodeId));
+                runDataflowAnalysisAsync();
+            }
+        });
+
+        reachTable.getSelectionModel().addListSelectionListener(e -> {
+            if (!e.getValueIsAdjusting()) {
+                int row = reachTable.getSelectedRow();
+                if (row >= 0 && row < currentWitnessPaths.size()) {
+                    showWitnessDetails(currentWitnessPaths.get(row));
+                }
+            }
+        });
+    }
+
+    private void installExplorerTreeMenuAndClicks() {
+        JPopupMenu popup = new JPopupMenu();
+        menuAnalyzeCg.addActionListener(e -> {
+            if (assignSelectedTreeMethod(true)) {
+                modeCgBtn.setSelected(true);
+                activeGraphMode = StudioGraphMode.CALL_GRAPH;
+                centerTabs.setSelectedIndex(0);
+                runActiveGraphModeAsync();
+            }
+        });
+        menuViewCfg.addActionListener(e -> {
+            if (assignSelectedTreeMethod(true)) {
+                modeCfgUnitBtn.setSelected(true);
+                activeGraphMode = StudioGraphMode.CFG_UNIT;
+                centerTabs.setSelectedIndex(0);
+                runActiveGraphModeAsync();
+            }
+        });
+        menuViewIcfg.addActionListener(e -> {
+            if (assignSelectedTreeMethod(true)) {
+                modeIcfgBtn.setSelected(true);
+                activeGraphMode = StudioGraphMode.ICFG;
+                centerTabs.setSelectedIndex(0);
+                runActiveGraphModeAsync();
+            }
+        });
+        menuInspectJimple.addActionListener(e -> {
+            if (assignSelectedTreeMethod(true)) {
+                centerTabs.setSelectedIndex(2);
+                runDataflowAnalysisAsync();
+            }
+        });
+        menuSetSource.addActionListener(e -> assignSelectedTreeMethod(true));
+        menuSetSink.addActionListener(e -> assignSelectedTreeMethod(false));
+        menuFindCallers.addActionListener(e -> {
+            if (assignSelectedTreeMethod(false)) {
+                reachModeCombo.setSelectedItem(UnifiedReachabilityAnalyzer.Mode.UNKNOWN_SOURCE);
+                centerTabs.setSelectedIndex(1);
+                runReachabilityAsync();
+            }
+        });
+
+        popup.add(menuAnalyzeCg);
+        popup.add(menuViewCfg);
+        popup.add(menuViewIcfg);
+        popup.add(menuInspectJimple);
+        popup.addSeparator();
+        popup.add(menuSetSource);
+        popup.add(menuSetSink);
+        popup.add(menuFindCallers);
+
+        workspaceTree.setComponentPopupMenu(popup);
+        workspaceTree.addMouseListener(new MouseAdapter() {
+            @Override
+            public void mouseClicked(MouseEvent e) {
+                if (e.getClickCount() == 2 && assignSelectedTreeMethod(true)) {
+                    runActiveGraphModeAsync();
+                }
+            }
+        });
+    }
+
+    private void installFileDropSupport() {
+        if (GraphicsEnvironment.isHeadless()) {
+            return;
+        }
+        setDropTarget(new DropTarget(this, DnDConstants.ACTION_COPY, new DropTargetAdapter() {
+            @Override
+            @SuppressWarnings("unchecked")
+            public void drop(DropTargetDropEvent dtde) {
+                try {
+                    dtde.acceptDrop(DnDConstants.ACTION_COPY);
+                    if (dtde.getTransferable().isDataFlavorSupported(DataFlavor.javaFileListFlavor)) {
+                        List<File> files = (List<File>) dtde.getTransferable()
+                                .getTransferData(DataFlavor.javaFileListFlavor);
+                        if (!files.isEmpty()) {
+                            List<String> paths = new ArrayList<>();
+                            for (File f : files) {
+                                paths.add(f.getAbsolutePath());
+                            }
+                            String normalized = ClasspathResolver.normalizeClassPathString(
+                                    String.join(File.pathSeparator, paths));
+                            workspacePathField.setText(normalized);
+                            scanWorkspaceAsync(true);
+                        }
+                    }
+                    dtde.dropComplete(true);
+                } catch (Exception ignored) {
+                    dtde.dropComplete(false);
+                }
+            }
+        }, true));
+    }
+
+    private boolean assignSelectedTreeMethod(boolean asSource) {
+        TreePath path = workspaceTree.getSelectionPath();
+        if (path == null) {
+            return false;
+        }
+        DefaultMutableTreeNode node = (DefaultMutableTreeNode) path.getLastPathComponent();
+        Object userObj = node.getUserObject();
+        if (userObj instanceof WorkspaceScanner.MethodSummary) {
+            WorkspaceScanner.MethodSummary ms = (WorkspaceScanner.MethodSummary) userObj;
+            if (asSource) {
+                entryClassField.setText(ms.getClassName());
+                sourceMethodField.setText(ms.getSignature());
+                statusLabel.setText(I18n.t("已设为源方法：", "Source set to ") + ms.getIdeaReference());
+            } else {
+                targetMethodField.setText(ms.getSignature());
+                statusLabel.setText(I18n.t("已设为目标汇点：", "Sink set to ") + ms.getIdeaReference());
+            }
+            return true;
+        }
+        if (userObj instanceof WorkspaceScanner.ClassSummary) {
+            WorkspaceScanner.ClassSummary cs = (WorkspaceScanner.ClassSummary) userObj;
+            entryClassField.setText(cs.getClassName());
+            if (!cs.getMethods().isEmpty() && asSource) {
+                sourceMethodField.setText(cs.getMethods().get(0).getSignature());
+            }
+            return true;
+        }
+        return false;
+    }
+
+    private void switchGraphMode(StudioGraphMode mode) {
+        this.activeGraphMode = mode;
+        runActiveGraphModeAsync();
+    }
+
+    private String normalizeAndSyncWorkspacePath(String rawPath) {
+        String normalized = ClasspathResolver.normalizeClassPathString(rawPath);
+        if (!normalized.isEmpty() && !normalized.equals(rawPath)) {
+            final String resolvedText = normalized;
+            SwingUtilities.invokeLater(() -> workspacePathField.setText(resolvedText));
+        }
+        return normalized;
+    }
+
+    private void scanWorkspaceAsync(final boolean notifyOnComplete) {
+        final String rawPath = workspacePathField.getText().trim();
+        if (rawPath.isEmpty() || !new File(rawPath.split(java.util.regex.Pattern.quote(File.pathSeparator))[0]).exists()) {
+            if (notifyOnComplete) {
+                JOptionPane.showMessageDialog(this,
+                        I18n.t("请选择存在的编译后 classes 目录、项目根目录或 JAR 文件。",
+                                "Please select an existing classes directory, project folder, or JAR file."),
+                        I18n.t("路径无效", "Invalid Workspace Path"),
+                        JOptionPane.WARNING_MESSAGE);
+            }
+            return;
+        }
+        setBusy(true, I18n.t("正在扫描工作区包、类与方法签名...", "Scanning workspace packages, classes, and method signatures..."));
+        new SwingWorker<WorkspaceScanner.WorkspaceIndex, Void>() {
+            @Override
+            protected WorkspaceScanner.WorkspaceIndex doInBackground() {
+                String normalized = normalizeAndSyncWorkspacePath(rawPath);
+                return WorkspaceScanner.scan(normalized);
+            }
+
+            @Override
+            protected void done() {
+                try {
+                    workspaceIndex = get();
+                    rebuildExplorerTree();
+                    syncDefaultTargetIfMissingFromWorkspace(workspaceIndex);
+                    setBusy(false, I18n.t(
+                            String.format("扫描完成：%d 个包，%d 个类，%d 个方法 (%d ms)",
+                                    workspaceIndex.getPackages().size(),
+                                    workspaceIndex.getClasses().size(),
+                                    workspaceIndex.getMethods().size(),
+                                    workspaceIndex.getScanDurationMs()),
+                            String.format("Indexed %d packages, %d classes, %d methods (%d ms)",
+                                    workspaceIndex.getPackages().size(),
+                                    workspaceIndex.getClasses().size(),
+                                    workspaceIndex.getMethods().size(),
+                                    workspaceIndex.getScanDurationMs())));
+                } catch (InterruptedException ex) {
+                    Thread.currentThread().interrupt();
+                    setBusy(false, I18n.t("扫描已中断。", "Workspace scan interrupted."));
+                } catch (ExecutionException ex) {
+                    Throwable cause = ex.getCause() == null ? ex : ex.getCause();
+                    setBusy(false, I18n.t("扫描失败：", "Scan failed: ") + cause.getMessage());
+                    if (notifyOnComplete) {
+                        showErrorDialog(I18n.t("工作区扫描失败", "Workspace scan failed"), cause);
+                    }
+                }
+            }
+        }.execute();
+    }
+
+    private void syncDefaultTargetIfMissingFromWorkspace(WorkspaceScanner.WorkspaceIndex index) {
+        if (index == null || index.getMethods().isEmpty()) {
+            return;
+        }
+        String currentSig = sourceMethodField.getText().trim();
+        for (WorkspaceScanner.MethodSummary ms : index.getMethods()) {
+            if (ms.getSignature().equals(currentSig) || ms.getIdeaReference().equals(currentSig)) {
+                return;
+            }
+        }
+        // Pick first main() method, or first concrete non-constructor method
+        WorkspaceScanner.MethodSummary chosen = null;
+        for (WorkspaceScanner.MethodSummary ms : index.getMethods()) {
+            if (ms.isMainMethod()) {
+                chosen = ms;
+                break;
+            }
+        }
+        if (chosen == null) {
+            for (WorkspaceScanner.MethodSummary ms : index.getMethods()) {
+                if (ms.isConcrete() && !ms.isConstructor() && !ms.isStaticInitializer()) {
+                    chosen = ms;
+                    break;
+                }
+            }
+        }
+        if (chosen == null) {
+            chosen = index.getMethods().get(0);
+        }
+        entryClassField.setText(chosen.getClassName());
+        sourceMethodField.setText(chosen.getSignature());
+    }
+
+    private void rebuildExplorerTree() {
+        treeRoot.removeAllChildren();
+        if (workspaceIndex == null) {
+            treeModel.reload();
+            return;
+        }
+        String query = treeFilterField.getText().trim().toLowerCase(Locale.ROOT);
+        for (WorkspaceScanner.PackageSummary pkg : workspaceIndex.getPackages()) {
+            DefaultMutableTreeNode pkgNode = new DefaultMutableTreeNode(pkg);
+            for (WorkspaceScanner.ClassSummary cls : pkg.getClasses()) {
+                DefaultMutableTreeNode clsNode = new DefaultMutableTreeNode(cls);
+                boolean classMatched = query.isEmpty()
+                        || cls.getClassName().toLowerCase(Locale.ROOT).contains(query);
+                for (WorkspaceScanner.MethodSummary m : cls.getMethods()) {
+                    if (classMatched
+                            || m.getMethodName().toLowerCase(Locale.ROOT).contains(query)
+                            || m.getSignature().toLowerCase(Locale.ROOT).contains(query)) {
+                        clsNode.add(new DefaultMutableTreeNode(m));
+                    }
+                }
+                if (clsNode.getChildCount() > 0 || classMatched) {
+                    pkgNode.add(clsNode);
+                }
+            }
+            if (pkgNode.getChildCount() > 0) {
+                treeRoot.add(pkgNode);
+            }
+        }
+        treeModel.reload();
+        for (int i = 0; i < Math.min(4, workspaceTree.getRowCount()); i++) {
+            workspaceTree.expandRow(i);
+        }
+    }
+
+    private void runActiveGraphModeAsync() {
+        final String rawPath = workspacePathField.getText().trim();
+        final String rawSource = sourceMethodField.getText().trim();
+        final String algorithm = String.valueOf(algorithmCombo.getSelectedItem());
+        final int maxDepth = (Integer) maxDepthSpinner.getValue();
+        final int maxNodes = (Integer) maxNodesSpinner.getValue();
+        final boolean includeLibs = includeLibrariesBox.isSelected();
+        final boolean includeCtors = includeConstructorsBox.isSelected();
+        final boolean includeExEdges = includeExceptionEdgesBox.isSelected();
+        final StudioGraphMode mode = activeGraphMode;
+
+        if (rawPath.isEmpty() || rawSource.isEmpty()) {
+            JOptionPane.showMessageDialog(this,
+                    I18n.t("请填写“类路径 / JAR”与“源 / 入口方法”。",
+                            "Classpath and Source / Entry Method are required."),
+                    I18n.t("缺少必要输入", "Missing Input"),
+                    JOptionPane.WARNING_MESSAGE);
+            return;
+        }
+
+        final long t0 = System.nanoTime();
+        setBusy(true, I18n.t(
+                "正在使用 Soot 4.7.1 (" + algorithm + ") 执行 " + mode + " 分析...",
+                "Running " + mode + " analysis with Soot 4.7.1 (" + algorithm + ")..."));
+
+        new SwingWorker<Object, Void>() {
+            @Override
+            protected Object doInBackground() {
+                String classPath = normalizeAndSyncWorkspacePath(rawPath);
+                String sig = resolveSigOrThrow(rawSource, classPath);
+                // Always sync entry class with the resolved source method's declaring class
+                // so a stale Entry Class from an earlier preset never causes class-not-found!
+                String cls = DataFlowAnalyzer.extractClassFromSignature(sig);
+                SwingUtilities.invokeLater(() -> entryClassField.setText(cls));
+
+                switch (mode) {
+                    case CFG_UNIT:
+                        return ControlFlowGraphAnalyzer.analyze(cls, sig, classPath, false, includeExEdges);
+                    case CFG_BLOCK:
+                        return ControlFlowGraphAnalyzer.analyze(cls, sig, classPath, true, includeExEdges);
+                    case ICFG:
+                        return InterproceduralCfgAnalyzer.analyze(
+                                cls, sig, classPath, algorithm, Math.min(maxDepth, 8), maxNodes, includeCtors);
+                    case CALL_GRAPH:
+                    default:
+                        CallGraphAnalysisOptions opts = new CallGraphAnalysisOptions()
+                                .setMaxDepth(maxDepth)
+                                .setMaxNodes(maxNodes)
+                                .setIncludeLibraries(includeLibs)
+                                .setIncludeConstructors(includeCtors);
+                        return CallGraphAnalyzer.analyze(cls, sig, classPath, algorithm, opts);
+                }
+            }
+
+            @Override
+            protected void done() {
+                long ms = (System.nanoTime() - t0) / 1_000_000L;
+                try {
+                    Object res = get();
+                    canvas.clearHighlightedPath();
+                    if (res instanceof CallGraphSnapshot) {
+                        activeSnapshot = (CallGraphSnapshot) res;
+                        canvas.setOrientation(CallGraphCanvas.LayoutOrientation.LEFT_TO_RIGHT);
+                        rebuildCallGraphViewFromSnapshot();
+                        refreshOverviewTab();
+                    } else if (res instanceof ControlFlowGraphAnalyzer.CfgAnalysisResult) {
+                        ControlFlowGraphAnalyzer.CfgAnalysisResult cfgRes =
+                                (ControlFlowGraphAnalyzer.CfgAnalysisResult) res;
+                        activeView = cfgRes.getGraphView();
+                        canvas.setOrientation(CallGraphCanvas.LayoutOrientation.TOP_TO_BOTTOM);
+                        canvas.setGraphView(activeView);
+                        if (!activeView.getNodes().isEmpty()) {
+                            canvas.setSelectedNode(activeView.getNodes().get(0).getId());
+                        }
+                        populateDataFlowTab(cfgRes.getDataFlow(), null);
+                    } else if (res instanceof InterproceduralCfgAnalyzer.IcfgAnalysisResult) {
+                        InterproceduralCfgAnalyzer.IcfgAnalysisResult icfgRes =
+                                (InterproceduralCfgAnalyzer.IcfgAnalysisResult) res;
+                        activeView = icfgRes.getGraphView();
+                        canvas.setOrientation(CallGraphCanvas.LayoutOrientation.TOP_TO_BOTTOM);
+                        canvas.setGraphView(activeView);
+                        if (!activeView.getNodes().isEmpty()) {
+                            canvas.setSelectedNode(activeView.getNodes().get(0).getId());
+                        }
+                    }
+                    int n = activeView == null ? 0 : activeView.getNodes().size();
+                    int e = activeView == null ? 0 : activeView.getEdges().size();
+                    setBusy(false, I18n.t(
+                            String.format("已完成 %s 分析 (%d ms)  •  %d 个节点，%d 条边", mode, ms, n, e),
+                            String.format("Completed %s in %d ms  •  %d nodes, %d edges", mode, ms, n, e)));
+                } catch (InterruptedException ex) {
+                    Thread.currentThread().interrupt();
+                    setBusy(false, I18n.t("分析已中断。", "Analysis interrupted."));
+                } catch (ExecutionException ex) {
+                    Throwable cause = ex.getCause() == null ? ex : ex.getCause();
+                    setBusy(false, I18n.t("分析失败：", "Analysis failed: ") + cause.getMessage());
+                    showErrorDialog(I18n.t("静态分析执行失败", "Static analysis failed"), cause);
+                }
+            }
+        }.execute();
+    }
+
+    private void runReachabilityAsync() {
+        final UnifiedReachabilityAnalyzer.Mode mode =
+                (UnifiedReachabilityAnalyzer.Mode) reachModeCombo.getSelectedItem();
+        final String rawPath = workspacePathField.getText().trim();
+        final String entryCls = entryClassField.getText().trim();
+        final String rawSource = sourceMethodField.getText().trim();
+        final String rawTarget = targetMethodField.getText().trim();
+        final String algorithm = String.valueOf(algorithmCombo.getSelectedItem());
+        final int maxDepth = Math.max(10, (Integer) maxDepthSpinner.getValue());
+
+        if (rawPath.isEmpty() || rawTarget.isEmpty()) {
+            JOptionPane.showMessageDialog(this,
+                    I18n.t("请填写“类路径 / JAR”与“目标 / 汇点方法 (Sink)”。",
+                            "Classpath and Target / Sink Method are required."),
+                    I18n.t("缺少可达性参数", "Missing Reachability Input"),
+                    JOptionPane.WARNING_MESSAGE);
+            return;
+        }
+
+        setBusy(true, I18n.t("正在搜索可达见证路径...", "Searching witness paths..."));
+        new SwingWorker<UnifiedReachabilityAnalyzer.ReachabilityResult, Void>() {
+            @Override
+            protected UnifiedReachabilityAnalyzer.ReachabilityResult doInBackground() {
+                String classPath = normalizeAndSyncWorkspacePath(rawPath);
+                String effectiveEntry = mode == UnifiedReachabilityAnalyzer.Mode.UNKNOWN_SOURCE
+                        ? entryCls : null;
+                return UnifiedReachabilityAnalyzer.analyze(
+                        mode, effectiveEntry, rawSource, rawTarget, classPath, algorithm, maxDepth, 150);
+            }
+
+            @Override
+            protected void done() {
+                try {
+                    UnifiedReachabilityAnalyzer.ReachabilityResult res = get();
+                    currentWitnessPaths = res.getPaths();
+                    reachTableModel.setRowCount(0);
+                    for (UnifiedReachabilityAnalyzer.WitnessPath wp : currentWitnessPaths) {
+                        reachTableModel.addRow(new Object[]{
+                                wp.getIndex(), wp.getHopCount(), wp.getSummary()});
+                    }
+                    if (currentWitnessPaths.isEmpty()) {
+                        reachSummaryLabel.setText(I18n.t(
+                                String.format("不可达 (%d ms) — 在 %s 策略下未找到通往 %s 的路径。",
+                                        res.getDurationMs(), res.getAlgorithm(), res.getTargetMethodSignature()),
+                                String.format("UNREACHABLE (%d ms) — No path found to %s [%s].",
+                                        res.getDurationMs(), res.getTargetMethodSignature(), res.getAlgorithm())));
+                        reachTraceArea.setText(I18n.t("当前分析范围与算法下未找到可达调用路径。",
+                                "No reachable path found under the selected scope and algorithm."));
+                    } else {
+                        reachSummaryLabel.setText(I18n.t(
+                                String.format("可达 — 共找到 %d 条见证路径 (%d ms, %s)。选中表格行后可点击“在图画布中高亮该路径”。",
+                                        currentWitnessPaths.size(), res.getDurationMs(), res.getAlgorithm()),
+                                String.format("REACHABLE — Found %d witness path(s) in %d ms [%s].",
+                                        currentWitnessPaths.size(), res.getDurationMs(), res.getAlgorithm())));
+                        reachTable.setRowSelectionInterval(0, 0);
+                        showWitnessDetails(currentWitnessPaths.get(0));
+                    }
+                    setBusy(false, I18n.t(
+                            "可达性分析完成：共发现 " + currentWitnessPaths.size() + " 条路径。",
+                            "Reachability finished: " + currentWitnessPaths.size() + " path(s) found."));
+                } catch (InterruptedException ex) {
+                    Thread.currentThread().interrupt();
+                    setBusy(false, I18n.t("搜索已中断。", "Reachability search interrupted."));
+                } catch (ExecutionException ex) {
+                    Throwable cause = ex.getCause() == null ? ex : ex.getCause();
+                    setBusy(false, I18n.t("可达性分析失败：", "Reachability failed: ") + cause.getMessage());
+                    showErrorDialog(I18n.t("可达性分析失败", "Reachability analysis failed"), cause);
+                }
+            }
+        }.execute();
+    }
+
+    private void showWitnessDetails(UnifiedReachabilityAnalyzer.WitnessPath wp) {
+        StringBuilder sb = new StringBuilder();
+        sb.append(I18n.t("见证路径 #", "Witness Path #")).append(wp.getIndex())
+                .append("  (").append(wp.getHopCount()).append(I18n.t(" 跳)\n", " hops)\n"));
+        sb.append("══════════════════════════════════════════════════════════════\n\n");
+        sb.append(I18n.t("方法调用链：\n", "Method Call Chain:\n"));
+        int step = 1;
+        for (String sig : wp.getMethodSignatures()) {
+            sb.append(String.format("  [%d] %s%n", step++, sig));
+        }
+        if (!wp.getStatementTrace().isEmpty()) {
+            sb.append(I18n.t("\nJimple 语句 / 调用点证据：\n", "\nJimple Statement / Call-Site Evidence:\n"));
+            for (String stmt : wp.getStatementTrace()) {
+                sb.append("  • ").append(stmt).append('\n');
+            }
+        }
+        reachTraceArea.setText(sb.toString());
+        reachTraceArea.setCaretPosition(0);
+    }
+
+    private void highlightSelectedWitnessOnGraph() {
+        int row = reachTable.getSelectedRow();
+        if (row < 0 || row >= currentWitnessPaths.size()) {
+            JOptionPane.showMessageDialog(this,
+                    I18n.t("请先在下表中选择一条见证路径。", "Select a witness path in the table first."));
+            return;
+        }
+        UnifiedReachabilityAnalyzer.WitnessPath wp = currentWitnessPaths.get(row);
+        if (activeView != null) {
+            List<String> matchedNodeIds = new ArrayList<>();
+            for (String sig : wp.getMethodSignatures()) {
+                if (activeView.findNode(sig) != null) {
+                    matchedNodeIds.add(sig);
+                } else {
+                    try {
+                        String clsName = DataFlowAnalyzer.extractClassFromSignature(sig);
+                        if (activeView.findNode(clsName) != null && !matchedNodeIds.contains(clsName)) {
+                            matchedNodeIds.add(clsName);
+                        }
+                    } catch (RuntimeException ignored) {
+                    }
+                }
+            }
+            if (matchedNodeIds.size() >= 2) {
+                canvas.setHighlightedPath(matchedNodeIds);
+                centerTabs.setSelectedIndex(0);
+                statusLabel.setText(I18n.t(
+                        "已在画布中高亮路径 #" + wp.getIndex() + "（共 " + matchedNodeIds.size() + " 个节点）。",
+                        "Highlighted Witness Path #" + wp.getIndex() + " on Graph Studio."));
+                return;
+            }
+        }
+        if (!wp.getMethodSignatures().isEmpty()) {
+            String rootSig = wp.getMethodSignatures().get(0);
+            sourceMethodField.setText(rootSig);
+            entryClassField.setText(DataFlowAnalyzer.extractClassFromSignature(rootSig));
+            cgGranularityCombo.setSelectedItem(CallGraphGranularity.METHOD);
+            modeCgBtn.setSelected(true);
+            activeGraphMode = StudioGraphMode.CALL_GRAPH;
+            centerTabs.setSelectedIndex(0);
+            runCallGraphThenHighlight(wp.getMethodSignatures());
+        }
+    }
+
+    private void runCallGraphThenHighlight(final List<String> methodSigs) {
+        final String rawPath = workspacePathField.getText().trim();
+        final String rootSig = methodSigs.get(0);
+        final String cls = DataFlowAnalyzer.extractClassFromSignature(rootSig);
+        final String alg = String.valueOf(algorithmCombo.getSelectedItem());
+        setBusy(true, I18n.t("正在构建调用图并高亮路径...", "Building Call Graph for witness path highlight..."));
+        new SwingWorker<CallGraphSnapshot, Void>() {
+            @Override
+            protected CallGraphSnapshot doInBackground() {
+                String classPath = normalizeAndSyncWorkspacePath(rawPath);
+                return CallGraphAnalyzer.analyze(
+                        cls, rootSig, classPath, alg,
+                        new CallGraphAnalysisOptions().setMaxDepth(20).setMaxNodes(2000)
+                                .setIncludeConstructors(true));
+            }
+
+            @Override
+            protected void done() {
+                try {
+                    activeSnapshot = get();
+                    rebuildCallGraphViewFromSnapshot();
+                    canvas.setHighlightedPath(methodSigs);
+                    setBusy(false, I18n.t("已在调用图中高亮显示见证路径。", "Witness path highlighted on Call Graph."));
+                } catch (Exception ex) {
+                    setBusy(false, I18n.t("路径高亮失败：", "Could not highlight path: ") + ex.getMessage());
+                }
+            }
+        }.execute();
+    }
+
+    private void runDataflowAnalysisAsync() {
+        final String rawPath = workspacePathField.getText().trim();
+        final String rawSource = sourceMethodField.getText().trim();
+        if (rawPath.isEmpty() || rawSource.isEmpty()) {
+            return;
+        }
+        setBusy(true, I18n.t("正在分析方法 Jimple IR、活跃变量与到达定值...",
+                "Analyzing Jimple IR, Live Variables & Reaching Definitions..."));
+        new SwingWorker<Object[], Void>() {
+            @Override
+            protected Object[] doInBackground() {
+                String classPath = normalizeAndSyncWorkspacePath(rawPath);
+                String sig = resolveSigOrThrow(rawSource, classPath);
+                String cls = DataFlowAnalyzer.extractClassFromSignature(sig);
+                SwingUtilities.invokeLater(() -> entryClassField.setText(cls));
+                DataFlowAnalyzer.MethodDataFlowSnapshot df =
+                        DataFlowAnalyzer.analyze(cls, sig, classPath);
+                ClassInfo ci = ClassInfoExtractor.extractClassInfo(cls, classPath);
+                return new Object[]{df, ci};
+            }
+
+            @Override
+            protected void done() {
+                try {
+                    Object[] pair = get();
+                    DataFlowAnalyzer.MethodDataFlowSnapshot df =
+                            (DataFlowAnalyzer.MethodDataFlowSnapshot) pair[0];
+                    ClassInfo ci = (ClassInfo) pair[1];
+                    populateDataFlowTab(df, ci);
+                    centerTabs.setSelectedIndex(2);
+                    setBusy(false, I18n.t(
+                            "数据流分析完成：" + df.getMethodName() + "（" + df.getUnits().size()
+                                    + " 条语句，圈复杂度 CC=" + df.getCyclomaticComplexity() + "）",
+                            "Dataflow analyzed for " + df.getMethodName()
+                                    + " (" + df.getUnits().size() + " units, CC=" + df.getCyclomaticComplexity() + ")"));
+                } catch (InterruptedException ex) {
+                    Thread.currentThread().interrupt();
+                    setBusy(false, I18n.t("数据流分析已中断。", "Dataflow analysis interrupted."));
+                } catch (ExecutionException ex) {
+                    Throwable cause = ex.getCause() == null ? ex : ex.getCause();
+                    setBusy(false, I18n.t("数据流分析失败：", "Dataflow failed: ") + cause.getMessage());
+                    showErrorDialog(I18n.t("数据流分析失败", "Dataflow analysis failed"), cause);
+                }
+            }
+        }.execute();
+    }
+
+    private void populateDataFlowTab(DataFlowAnalyzer.MethodDataFlowSnapshot df, ClassInfo ci) {
+        if (df == null) {
+            return;
+        }
+        metricBlocksVal.setText(String.valueOf(df.getBasicBlockCount()));
+        metricUnitsVal.setText(String.valueOf(df.getUnits().size()));
+        metricBranchesVal.setText(String.valueOf(df.getBranchCount()));
+        metricLoopsVal.setText(String.valueOf(df.getLoopBackEdgeCount()));
+        metricComplexityVal.setText(String.valueOf(df.getCyclomaticComplexity()));
+        metricDeadStoresVal.setText(String.valueOf(df.getDeadStoreCount()));
+        metricDeadStoresVal.setForeground(df.getDeadStoreCount() > 0
+                ? WorkbenchTheme.palette().rose : WorkbenchTheme.palette().emerald);
+
+        dataflowTableModel.setRowCount(0);
+        for (DataFlowAnalyzer.UnitRow row : df.getUnits()) {
+            dataflowTableModel.addRow(new Object[]{
+                    row.getIndex(),
+                    row.getSourceLine() > 0 ? row.getSourceLine() : "—",
+                    row.getKind(),
+                    row.getStatement(),
+                    String.join(", ", row.getLiveIn()),
+                    String.join(", ", row.getLiveOut()),
+                    String.join("; ", row.getDefUseLinks()),
+                    row.isDeadStore() ? "DEAD STORE" : "OK"
+            });
+        }
+        rawJimpleArea.setText(df.getRawJimple());
+        rawJimpleArea.setCaretPosition(0);
+        if (ci != null) {
+            classStructureArea.setText(ci.toString());
+            classStructureArea.setCaretPosition(0);
+        }
+    }
+
+    private void rebuildCallGraphViewFromSnapshot() {
+        if (activeSnapshot == null) {
+            return;
+        }
+        CallGraphGranularity gran = (CallGraphGranularity) cgGranularityCombo.getSelectedItem();
+        if (gran == null) {
+            gran = CallGraphGranularity.METHOD;
+        }
+        activeView = GraphViewBuilder.build(
+                activeSnapshot,
+                gran,
+                (Integer) maxDepthSpinner.getValue(),
+                includeLibrariesBox.isSelected(),
+                includeConstructorsBox.isSelected());
+        canvas.setGraphView(activeView);
+        if (!activeView.getNodes().isEmpty()) {
+            canvas.setSelectedNode(activeView.getNodes().get(0).getId());
+        }
+    }
+
+    private void refreshOverviewTab() {
+        if (activeSnapshot == null) {
+            return;
+        }
+        ovNodesVal.setText(String.valueOf(activeSnapshot.getNodes().size()));
+        ovEdgesVal.setText(String.valueOf(activeSnapshot.getEdges().size()));
+        ovCyclesVal.setText(String.valueOf(activeSnapshot.getRecursiveComponents().size()));
+        ovUnreachableVal.setText(String.valueOf(activeSnapshot.getUnreachableApplicationMethods().size()));
+
+        CallGraphDetailLevel level = (CallGraphDetailLevel) reportDetailCombo.getSelectedItem();
+        if (level == null) {
+            level = CallGraphDetailLevel.STANDARD;
+        }
+        CallGraphGranularity gran = (CallGraphGranularity) cgGranularityCombo.getSelectedItem();
+        if (gran == null) {
+            gran = CallGraphGranularity.METHOD;
+        }
+        try {
+            Path tempDir = Files.createTempDirectory("tcd-preview");
+            CallGraphReportExporter.ExportResult res =
+                    CallGraphReportExporter.writeReport(tempDir, activeSnapshot, gran, level);
+            String md = new String(Files.readAllBytes(res.getMarkdownPath()), StandardCharsets.UTF_8);
+            aiReportPreviewArea.setText(md);
+            aiReportPreviewArea.setCaretPosition(0);
+            Files.deleteIfExists(res.getMarkdownPath());
+            Files.deleteIfExists(res.getJsonPath());
+            Files.deleteIfExists(tempDir);
+        } catch (IOException ignored) {
+        }
+    }
+
+    private void refreshInspectorForNode(String nodeId) {
+        if (activeView == null || nodeId == null) {
+            return;
+        }
+        GraphView.Node node = activeView.findNode(nodeId);
+        if (node == null) {
+            return;
+        }
+        StringBuilder sb = new StringBuilder();
+        sb.append(node.getLabel()).append('\n');
+        sb.append("────────────────────────────────────────\n");
+        sb.append("ID        : ").append(node.getId()).append('\n');
+        sb.append("Kind      : ").append(node.getKind()).append('\n');
+        sb.append("Group     : ").append(node.getGroup()).append('\n');
+        sb.append("Depth     : ").append(node.getDepth()).append('\n');
+        sb.append("Fan-In    : ").append(node.getFanIn()).append('\n');
+        sb.append("Fan-Out   : ").append(node.getFanOut()).append('\n');
+        sb.append("Recursive : ").append(node.isRecursive()).append("\n\n");
+        sb.append(I18n.t("静态分析证据与属性\n", "Details & Static Evidence\n"));
+        sb.append("─────────────────────────\n");
+        for (Map.Entry<String, Object> entry : node.getDetails().entrySet()) {
+            sb.append(entry.getKey()).append(": ").append(entry.getValue()).append('\n');
+        }
+        inspectorDetailsArea.setText(sb.toString());
+        inspectorDetailsArea.setCaretPosition(0);
+
+        callersModel.clear();
+        calleesModel.clear();
+        for (GraphView.Edge e : activeView.getEdges()) {
+            if (e.getTarget().equals(nodeId) && !callersModel.contains(e.getSource())) {
+                callersModel.addElement(e.getSource());
+            }
+            if (e.getSource().equals(nodeId) && !calleesModel.contains(e.getTarget())) {
+                calleesModel.addElement(e.getTarget());
+            }
+        }
+
+        CallGraphDetailLevel level = (CallGraphDetailLevel) reportDetailCombo.getSelectedItem();
+        nodeAiContextArea.setText(CallGraphReportExporter.nodeContext(
+                activeView, nodeId, level == null ? CallGraphDetailLevel.STANDARD : level));
+        nodeAiContextArea.setCaretPosition(0);
+    }
+
+    // ────────────────────────── Helpers & Renderers ──────────────────────────
+
+    private JPanel registerSurface(JPanel panel) {
+        panel.setOpaque(true);
+        panel.setBackground(WorkbenchTheme.palette().surface);
+        surfacePanels.add(panel);
+        return panel;
+    }
+
+    private void refreshSurfaceThemeColors() {
+        WorkbenchTheme.Palette p = WorkbenchTheme.palette();
+        setBackground(p.appBg);
+        for (JPanel s : surfacePanels) {
+            s.setBackground(p.surface);
+        }
+        for (JButton b : new JButton[]{runPrimaryBtn, findPathsBtn, analyzeMethodBtn, exportBundleBtn}) {
+            WorkbenchTheme.stylePrimaryButton(b);
+        }
+        updateLabelsThemeRecursively(this, p);
+        canvas.repaint();
+        repaint();
+    }
+
+    private void updateLabelsThemeRecursively(Container root, WorkbenchTheme.Palette p) {
+        for (Component c : root.getComponents()) {
+            if (c instanceof JLabel && c != metricDeadStoresVal) {
+                Font f = c.getFont();
+                if (f != null && f.getSize() <= 11 && f.isBold()) {
+                    c.setForeground(p.textMuted);
+                } else {
+                    c.setForeground(p.textPrimary);
+                }
+            }
+            if (c instanceof Container) {
+                updateLabelsThemeRecursively((Container) c, p);
+            }
+        }
+        brandSubtitleLabel.setForeground(p.textMuted);
+        statusLabel.setForeground(p.textSecondary);
+        engineMetaLabel.setForeground(p.textMuted);
+    }
+
+    private static String resolveSigOrThrow(String raw, String classPath) {
+        String value = raw.trim();
+        if (value.contains("#")) {
+            String resolved = SignatureSearch.getMethodSignatureByIDEARef(value, classPath);
+            if (resolved == null) {
+                throw new IllegalArgumentException(I18n.t(
+                        "无法在指定类路径中解析方法引用：" + value,
+                        "Could not resolve IDEA method reference: " + value));
+            }
+            return resolved;
+        }
+        if (!value.startsWith("<") || !value.endsWith(">")) {
+            throw new IllegalArgumentException(I18n.t(
+                    "方法格式需为完整 Soot 签名（<类名: 返回类型 方法(参数)>）或 IDEA 引用（类名#方法(参数)）：" + value,
+                    "Method must be a Soot signature (<Class: ret m(args)>) or Class#method(args): " + value));
+        }
+        return value;
+    }
+
+    private void browseWorkspace() {
+        JFileChooser chooser = new JFileChooser();
+        chooser.setFileSelectionMode(JFileChooser.FILES_AND_DIRECTORIES);
+        chooser.setDialogTitle(I18n.t(
+                "选择 classes 目录、项目根目录或 JAR 文件",
+                "Select compiled classes directory, project folder, or JAR"));
+        File cur = new File(workspacePathField.getText().trim());
+        if (cur.exists()) {
+            chooser.setSelectedFile(cur);
+        }
+        if (chooser.showOpenDialog(this) == JFileChooser.APPROVE_OPTION) {
+            String chosen = chooser.getSelectedFile().getAbsolutePath();
+            try {
+                chosen = ClasspathResolver.normalizeClassPathString(chosen);
+            } catch (RuntimeException ignored) {
+            }
+            workspacePathField.setText(chosen);
+            scanWorkspaceAsync(true);
+        }
+    }
+
+    private void exportCanvasPng() {
+        JFileChooser chooser = new JFileChooser();
+        chooser.setSelectedFile(new File("testcasedroid-graph.png"));
+        if (chooser.showSaveDialog(this) == JFileChooser.APPROVE_OPTION) {
+            Path p = chooser.getSelectedFile().toPath();
+            if (!p.toString().toLowerCase(Locale.ROOT).endsWith(".png")) {
+                p = p.resolveSibling(p.getFileName() + ".png");
+            }
+            try {
+                canvas.writePng(p);
+                JOptionPane.showMessageDialog(this,
+                        I18n.t("PNG 已保存至：\n", "Saved PNG to:\n") + p.toAbsolutePath());
+            } catch (IOException ex) {
+                showErrorDialog(I18n.t("PNG 导出失败", "PNG export failed"), ex);
+            }
+        }
+    }
+
+    private void exportCanvasDot() {
+        JFileChooser chooser = new JFileChooser();
+        chooser.setSelectedFile(new File("testcasedroid-graph.dot"));
+        if (chooser.showSaveDialog(this) == JFileChooser.APPROVE_OPTION) {
+            Path p = chooser.getSelectedFile().toPath();
+            if (!p.toString().toLowerCase(Locale.ROOT).endsWith(".dot")) {
+                p = p.resolveSibling(p.getFileName() + ".dot");
+            }
+            try {
+                canvas.writeDot(p);
+                JOptionPane.showMessageDialog(this,
+                        I18n.t("DOT 文件已保存至：\n", "Saved DOT to:\n") + p.toAbsolutePath());
+            } catch (IOException ex) {
+                showErrorDialog(I18n.t("DOT 导出失败", "DOT export failed"), ex);
+            }
+        }
+    }
+
+    private void exportAiBundle() {
+        if (activeSnapshot == null) {
+            JOptionPane.showMessageDialog(this,
+                    I18n.t("请先运行一次调用图分析。", "Run a Call Graph analysis first."));
+            return;
+        }
+        JFileChooser chooser = new JFileChooser();
+        chooser.setFileSelectionMode(JFileChooser.DIRECTORIES_ONLY);
+        chooser.setDialogTitle(I18n.t("选择 AI 报告导出目录", "Select AI Report Bundle Directory"));
+        if (chooser.showSaveDialog(this) == JFileChooser.APPROVE_OPTION) {
+            try {
+                CallGraphReportExporter.writeAiBundle(chooser.getSelectedFile().toPath(), activeSnapshot);
+                JOptionPane.showMessageDialog(this,
+                        I18n.t("AI 分层报告包已导出至：\n", "AI bundle exported to:\n")
+                                + chooser.getSelectedFile().getAbsolutePath());
+            } catch (IOException ex) {
+                showErrorDialog(I18n.t("报告导出失败", "AI bundle export failed"), ex);
+            }
+        }
+    }
+
+    private void setBusy(boolean busy, String message) {
+        runPrimaryBtn.setEnabled(!busy);
+        progressBar.setVisible(busy);
+        statusLabel.setText(message);
+    }
+
+    private void showErrorDialog(String title, Throwable error) {
+        String detail = error == null ? "Unknown error" : (error.getClass().getSimpleName() + ": " + error.getMessage());
+        JOptionPane.showMessageDialog(this,
+                title + "\n" + detail,
+                "TestCaseDroid Studio", JOptionPane.ERROR_MESSAGE);
+    }
+
+    private JComponent wrapListWithHeader(JLabel headerLabel, final JList<String> list) {
+        JPanel p = new JPanel(new BorderLayout(0, 4));
+        p.setOpaque(false);
+        p.setBorder(BorderFactory.createEmptyBorder(4, 4, 4, 4));
+        headerLabel.setFont(WorkbenchTheme.uiFont(Font.BOLD, 11f));
+        p.add(headerLabel, BorderLayout.NORTH);
+        p.add(new JScrollPane(list), BorderLayout.CENTER);
+        list.addMouseListener(new MouseAdapter() {
+            @Override
+            public void mouseClicked(MouseEvent e) {
+                if (e.getClickCount() == 2 && list.getSelectedValue() != null) {
+                    canvas.setSelectedNode(list.getSelectedValue());
+                }
+            }
+        });
+        return p;
+    }
+
+    private JComponent kpiCard(JLabel captionLabel, JLabel valueLabel) {
+        JPanel card = registerSurface(new JPanel(new BorderLayout(0, 4)));
+        card.setBorder(WorkbenchTheme.cardBorder());
+        captionLabel.setFont(WorkbenchTheme.uiFont(Font.BOLD, 10.5f));
+        captionLabel.setForeground(WorkbenchTheme.palette().textMuted);
+        card.add(captionLabel, BorderLayout.NORTH);
+        card.add(valueLabel, BorderLayout.CENTER);
+        return card;
+    }
+
+    private static JLabel metricValueLabel(String initial) {
+        JLabel l = new JLabel(initial);
+        l.setFont(WorkbenchTheme.uiFont(Font.BOLD, 20f));
+        l.setForeground(WorkbenchTheme.palette().textPrimary);
+        return l;
+    }
+
+    private static void styleSectionHeader(JLabel label) {
+        label.setFont(WorkbenchTheme.uiFont(Font.BOLD, 10.5f));
+        label.setForeground(WorkbenchTheme.palette().textMuted);
+    }
+
+    private static JTextArea monoArea() {
+        JTextArea area = new JTextArea();
+        area.setEditable(false);
+        area.setLineWrap(true);
+        area.setWrapStyleWord(true);
+        area.setFont(WorkbenchTheme.monoFont(Font.PLAIN, 12f));
+        area.setBorder(BorderFactory.createEmptyBorder(8, 10, 8, 10));
+        return area;
+    }
+
+    private static final class PresetRenderer extends DefaultListCellRenderer {
+        @Override
+        public Component getListCellRendererComponent(JList<?> list, Object value, int index,
+                                                      boolean isSelected, boolean cellHasFocus) {
+            JLabel l = (JLabel) super.getListCellRendererComponent(list, value, index, isSelected, cellHasFocus);
+            if (value instanceof WorkspaceScanner.PresetCase) {
+                String en = ((WorkspaceScanner.PresetCase) value).getTitle();
+                if (I18n.isZh()) {
+                    if (en.startsWith("Diamond")) {
+                        l.setText("菱形调用图 (Diamond CG)");
+                    } else if (en.startsWith("Interface")) {
+                        l.setText("接口多态分派 (CHA vs Spark)");
+                    } else if (en.startsWith("Mutual")) {
+                        l.setText("互递归与环退出 (Recursion)");
+                    } else if (en.startsWith("CFG")) {
+                        l.setText("循环与分支控制流 (CFG & Dataflow)");
+                    } else if (en.startsWith("Multilevel")) {
+                        l.setText("多层业务调用链 (Library Service)");
+                    } else {
+                        l.setText(en);
+                    }
+                } else {
+                    l.setText(en);
+                }
+            }
+            return l;
+        }
+    }
+
+    private static final class ReachModeRenderer extends DefaultListCellRenderer {
+        @Override
+        public Component getListCellRendererComponent(JList<?> list, Object value, int index,
+                                                      boolean isSelected, boolean cellHasFocus) {
+            JLabel l = (JLabel) super.getListCellRendererComponent(list, value, index, isSelected, cellHasFocus);
+            if (value instanceof UnifiedReachabilityAnalyzer.Mode) {
+                UnifiedReachabilityAnalyzer.Mode m = (UnifiedReachabilityAnalyzer.Mode) value;
+                if (I18n.isZh()) {
+                    switch (m) {
+                        case CG:
+                            l.setText("CG 调用图简单路径 (Source -> Sink)");
+                            break;
+                        case CFG:
+                            l.setText("CFG 方法内语句路径 (Intra-Method)");
+                            break;
+                        case ICFG:
+                            l.setText("ICFG 上下文敏感跨过程路径");
+                            break;
+                        case BICFG:
+                            l.setText("Backward ICFG 逆向溯源 (Sink <- Source)");
+                            break;
+                        case UNKNOWN_SOURCE:
+                            l.setText("未知源漏洞回溯 (任意入口 -> Sink)");
+                            break;
+                        default:
+                            l.setText(m.getDisplayName());
+                    }
+                } else {
+                    l.setText(m.getDisplayName());
+                }
+            }
+            return l;
+        }
+    }
+
+    private static final class ExplorerTreeRenderer extends DefaultTreeCellRenderer {
+        @Override
+        public Component getTreeCellRendererComponent(JTree tree, Object value, boolean sel,
+                                                      boolean expanded, boolean leaf, int row, boolean hasFocus) {
+            JLabel label = (JLabel) super.getTreeCellRendererComponent(
+                    tree, value, sel, expanded, leaf, row, hasFocus);
+            WorkbenchTheme.Palette p = WorkbenchTheme.palette();
+            if (value instanceof DefaultMutableTreeNode) {
+                Object obj = ((DefaultMutableTreeNode) value).getUserObject();
+                if (obj instanceof WorkspaceScanner.PackageSummary) {
+                    label.setIcon(WorkbenchTheme.badgeIcon("P", p.surfaceAlt, p.textSecondary));
+                } else if (obj instanceof WorkspaceScanner.ClassSummary) {
+                    WorkspaceScanner.ClassSummary cs = (WorkspaceScanner.ClassSummary) obj;
+                    Color bg = cs.isInterfaceClass() ? p.emeraldSoft : (cs.isEnumClass() ? p.violetSoft : p.accentSoft);
+                    Color fg = cs.isInterfaceClass() ? p.emerald : (cs.isEnumClass() ? p.violet : p.accent);
+                    label.setIcon(WorkbenchTheme.badgeIcon(cs.getKindBadge(), bg, fg));
+                } else if (obj instanceof WorkspaceScanner.MethodSummary) {
+                    WorkspaceScanner.MethodSummary ms = (WorkspaceScanner.MethodSummary) obj;
+                    if (ms.isMainMethod()) {
+                        label.setIcon(WorkbenchTheme.badgeIcon("M", p.amberSoft, p.amber));
+                    } else {
+                        label.setIcon(WorkbenchTheme.badgeIcon("m", p.emeraldSoft, p.emerald));
+                    }
+                    label.setToolTipText(ms.getSignature());
+                }
+            }
+            return label;
+        }
+    }
+
+    private final class GraphNodeListRenderer extends DefaultListCellRenderer {
+        @Override
+        public Component getListCellRendererComponent(JList<?> list, Object value, int index,
+                                                      boolean isSelected, boolean cellHasFocus) {
+            JLabel l = (JLabel) super.getListCellRendererComponent(list, value, index, isSelected, cellHasFocus);
+            l.setBorder(BorderFactory.createEmptyBorder(3, 6, 3, 6));
+            if (activeView != null && value != null) {
+                GraphView.Node node = activeView.findNode(value.toString());
+                if (node != null) {
+                    l.setText(node.getLabel());
+                    l.setToolTipText(node.getId());
+                }
+            }
+            return l;
+        }
+    }
+
+    private static final class DataflowRowRenderer extends DefaultTableCellRenderer {
+        @Override
+        public Component getTableCellRendererComponent(JTable table, Object value,
+                                                       boolean isSelected, boolean hasFocus,
+                                                       int row, int column) {
+            Component c = super.getTableCellRendererComponent(table, value, isSelected, hasFocus, row, column);
+            if (!isSelected) {
+                Object flag = table.getModel().getValueAt(row, 7);
+                if ("DEAD STORE".equals(flag)) {
+                    c.setBackground(WorkbenchTheme.palette().roseSoft);
+                    c.setForeground(WorkbenchTheme.palette().rose);
+                } else {
+                    c.setBackground(WorkbenchTheme.palette().surface);
+                    c.setForeground(WorkbenchTheme.palette().textPrimary);
+                }
+            }
+            return c;
+        }
+    }
+}

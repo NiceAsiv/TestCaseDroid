@@ -1,44 +1,40 @@
 # TestCaseDroid
 
-TestCaseDroid 是一个基于 [Soot](https://github.com/soot-oss/soot) 的 Java 静态分析工具，可构建调用图（CG）、控制流图（CFG）和过程间控制流图（ICFG），并查询方法或调用点之间的可达路径。
+TestCaseDroid 是一个基于 [Soot 4.7.1](https://github.com/soot-oss/soot) 构建的现代化 Java 程序静态分析与可视化工作台，支持调用图（CG）、控制流图（CFG）、过程间控制流图（ICFG）、正/逆向与未知源漏洞路径可达性分析、方法内数据流分析（活跃变量 / 到达定值 / 死存储检测），并提供基于 **FlatLaf** 的浅色/深色双主题 Swing 桌面 IDE 工作台。
 
-项目适合用于学习静态分析、检查调用链、制作小型分析原型。当前版本重点修复了旧实现中的 Soot 全局状态污染、多路径丢失、递归不终止、ICFG 调用/返回不匹配、固定本机路径测试等问题。
+## 核心能力概览
 
-## 功能概览
-
-| 能力 | CLI 参数 | 含义 |
+| 能力 | CLI 参数 / 入口 | 说明 |
 | --- | --- | --- |
-| 构建调用图 | `--graphType cg` | 从指定入口方法导出方法调用关系 |
-| 构建美化 CFG | `--graphType cfg` | 导出单个方法的控制流图 |
-| 构建原始 CFG | `--graphType rcfg` | 导出 Soot 原始控制流图 |
-| 构建 ICFG | `--graphType icfg` | 导出跨方法的控制流关系 |
-| CG 可达性 | `--reachability cg` | 枚举调用图中的有界简单路径 |
-| CFG 可达性 | `--reachability cfg` | 查找源方法内能够到达目标调用点的真实 CFG 路径 |
-| ICFG 可达性 | `--reachability icfg` | 按调用边和匹配返回边搜索跨过程路径 |
-| 逆向可达性 | `--reachability bicfg` | 从目标沿调用者关系回溯到源方法 |
-| Java 桌面可视化 | `--visualize` | 打开可缩放、可筛选、可检索的 Swing 调用图查看器 |
-| AI 分层报告 | `--reportOutput` | 输出 UTF-8 JSON 与 Markdown，包含摘要、方法和调用点三档上下文 |
-| 签名搜索 | `--methodName` | 按方法名或 IDEA 引用解析 Soot 签名 |
-| 类信息 | `--classInfo true` | 输出类、字段和方法信息 |
+| **现代 Swing 工作台** | `TestCaseDroid-1.5.0-gui-all.jar` 或 `--visualize` | 一体化桌面分析环境：包/类/方法导航树、CG/CFG/ICFG 交互画布+小地图、路径高亮、Jimple 与数据流检查器 |
+| **构建调用图 (CG)** | `--graphType cg` | 支持 `CHA`、`RTA`、`VTA`、`Spark`；对非静态/带参入口自动生成接收者与参数分配桩 |
+| **构建控制流图 (CFG)** | `--graphType cfg` / `rcfg` | 支持美化/原始 CFG 导出，GUI 内支持语句级（Statements）与基本块级（Basic Blocks）双视图 |
+| **构建过程间图 (ICFG)** | `--graphType icfg` | 完整识别 `InvokeStmt` 与 `AssignStmt` 调用点，精确连接调用边（`CALL`）与返回边（`RETURN`） |
+| **多模式可达性分析** | `--reachability cg\|cfg\|icfg\|bicfg` | 支持调用图简单路径、方法内语句路径、上下文敏感过程间路径及逆向回溯 |
+| **未知源汇点回溯** | `--reachability unknown` | 仅指定目标汇点（Sink），自动搜索所有可达的应用入口/根调用链（漏洞影响面与可达性定位） |
+| **方法内数据流分析** | `--dataflow` (`-df`) | 输出方法基本块/圈复杂度统计、逐语句 **Live-In / Live-Out 活跃变量**、**Def-Use 到达定值链**与**死存储（Dead Store）标记** |
+| **工作区类与方法扫描** | `--scan` (`-sc`) | 自动扫描目录或 JAR 中的所有包、类、修饰符与方法签名 |
+| **纯静态类结构提取** | `--classInfo true` (`-ci`) | 纯 Soot 静态提取父类、接口、字段、编译期常量、Jimple IR 与圈复杂度（零反射实例化） |
+| **AI 分层报告** | `--reportOutput` (`-ro`) | 输出 UTF-8 JSON 与 Markdown，包含 `summary`、`standard`、`detailed` 三档上下文 |
 
 调用图支持 `CHA`（默认）、`Spark`、`VTA` 和 `RTA`：
 
 | 算法 | 特点 | 适合场景 |
 | --- | --- | --- |
-| CHA | 快、保守，虚调用候选通常较多 | 初次分析、教学、追求召回率 |
-| Spark | 基于指针分析，通常比 CHA 精确 | 需要减少虚调用误报 |
-| VTA | 基于变量类型分析 | 精度与成本折中 |
-| RTA | 只考虑可能实例化的类型 | 快速缩小 CHA 结果 |
+| `CHA` | 快、保守，按类继承层次保留候选实现 | 初次探索、高召回率影响面评估 |
+| `Spark` | 基于流不敏感指针分析（自动为实例入口合成分配点），精度高 | 消除未实例化实现类误报、精确追踪多态分派 |
+| `VTA` | 基于变量类型传播分析 | 精度与开销折中 |
+| `RTA` | 基于可达实例化类型集裁剪 CHA | 快速剔除全程序从未实例化的子类型 |
 
 ## 环境与构建
 
 推荐环境：
 
-- JDK 11（产物目标字节码为 Java 8）
-- Maven 3.8+
-- Graphviz（可选；没有 Graphviz 仍会生成 `.dot` 文件，只是不能自动转成 PNG）
+- **JDK 11+**（支持 JDK 11 / 17 / 21+；内置 Soot `4.7.1` + ASM `9.9.1` 支持现代高版本字节码）
+- **Maven 3.8+**
+- **Graphviz**（可选；没有 Graphviz 仍会生成 `.dot` 文件，且 GUI 画布自带原生高分屏 PNG 导出）
 
-运行全部测试：
+运行全部单元测试（53 项 JUnit 5 测试）：
 
 ```bash
 mvn clean test
@@ -54,442 +50,137 @@ mvn clean package
 
 ```text
 target/
-├── TestCaseDroid-1.4.0.jar           # CLI thin
-├── TestCaseDroid-1.4.0-cli-all.jar   # CLI，自带全部依赖
-├── TestCaseDroid-1.4.0-gui.jar       # GUI thin
-├── TestCaseDroid-1.4.0-gui-all.jar   # GUI，自带全部依赖
+├── TestCaseDroid-1.5.0.jar           # CLI thin
+├── TestCaseDroid-1.5.0-cli-all.jar   # CLI，自带全部依赖
+├── TestCaseDroid-1.5.0-gui.jar       # GUI thin
+├── TestCaseDroid-1.5.0-gui-all.jar   # GUI，自带全部依赖（双击或直接运行）
 └── lib/                              # 两个 thin JAR 共用的运行依赖
 ```
 
-`*-all.jar` 可以单独复制运行；thin JAR 体积更小，但旁边必须保留
-Maven 生成的 `lib/`。CLI 与 GUI 使用不同的 `Main-Class`，GUI 不带参数时
-直接打开分析配置窗口。
+## 现代 Swing 静态分析工作台（TestCaseDroid Studio）
 
-| 版本 | 是否自带依赖 | 启动行为 |
-| --- | --- | --- |
-| CLI thin | 否，读取相邻 `lib/` | 命令行分析与报告导出 |
-| CLI all | 是 | 单文件命令行工具，适合服务器和脚本 |
-| GUI thin | 否，读取相邻 `lib/` | 打开 Swing 分析配置窗口 |
-| GUI all | 是 | 单文件桌面工具，适合直接下载使用 |
-
-查看 CLI 帮助：
+直接启动一体化桌面工作台：
 
 ```bash
-java -jar target/TestCaseDroid-1.4.0-cli-all.jar --help
+java -jar target/TestCaseDroid-1.5.0-gui-all.jar
 ```
+
+也可以携带命令行参数直接加载指定项目与入口方法：
+
+```bash
+java -jar target/TestCaseDroid-1.5.0-gui-all.jar \
+  --path target/classes \
+  --entryClass TestCaseDroid.test.callgraph.CallGraphExamples \
+  --sourceMethodSig "TestCaseDroid.test.callgraph.CallGraphExamples#diamondEntry()"
+```
+
+![浅色主题工作台：左侧包/类/方法树与分析域配置，中央交互式贝塞尔图画布（含见证路径分步高亮与实时缩略小地图），右侧节点详情与上下游跳转](./README.assets/callgraph-explorer.png)
+
+![深色主题工作台：方法内 Jimple IR、逐语句活跃变量（Live-In/Live-Out）、Def-Use 定值链与死存储高亮检查器](./README.assets/workbench-dark.png)
+
+工作台核心特性：
+
+- **FlatLaf 现代浅色 / 深色双主题**：右上角一键切换主题，支持文件/目录直接拖拽（Drag & Drop）加载与内置典型案例（Quick Presets）一键体验；
+- **工作区包/类/方法树浏览器**：自动扫描全部类与方法签名，支持模糊检索与右键快捷操作（分析调用图、查看 CFG/ICFG、检查 Jimple 数据流、设为起点 Source / 汇点 Sink、一键反查所有可达入口）；
+- **多模式 Graph Studio 画布**：一键切换 `Call Graph`、`CFG (Stmts)`、`CFG (Blocks)`、`ICFG`，内置重心启发式（Barycenter）交叉最小化布局、水平（`LR`）/ 垂直（`TB`）方向切换、`Ctrl + 滚轮` 光标中心缩放、拖拽平移与**右下角交互式缩略小地图（Minimap）**；
+- **可达性与未知源漏洞路径追踪**：支持 `CG` / `CFG` / `ICFG` / `Backward ICFG` / `Unknown Source (All Entries -> Sink)` 五种引擎，点击任意见证路径即可在画布上以 `1..N` 步骤徽标高亮整条链路；
+- **Jimple IR 与数据流检查器**：展示方法基本块、分支、循环回边、圈复杂度与死存储指标卡片，逐语句对照查看 `Live-In`、`Live-Out`、`Def-Use` 链及 `DEAD STORE` 告警。
 
 ## 命令行参数
 
 | 短参数 | 长参数 | 说明 |
 | --- | --- | --- |
 | `-p` | `--path` | 待分析的 classes 目录或 JAR；多个条目使用当前系统的 classpath 分隔符 |
-| `-ec` | `--entryClass` | 分析入口类的全限定名 |
-| `-sms` | `--sourceMethodSig` | 源/入口方法的 Soot 签名或 IDEA 引用 |
-| `-tms` | `--targetMethodSig` | 目标方法的 Soot 签名或 IDEA 引用 |
-| `-gt` | `--graphType` | `cg`、`cfg`、`rcfg` 或 `icfg` |
-| `-r` | `--reachability` | `cg`、`cfg`、`icfg` 或 `bicfg` |
-| `-cga` | `--callGraphAlgorithm` | `CHA`、`Spark`、`VTA` 或 `RTA` |
-| `-viz` | `--visualize` | 打开 Java Swing 调用图查看器 |
+| `-ec` | `--entryClass` | 入口类全限定名（当可通过 `-sms` 推断或使用 `-r unknown` 时可省略） |
+| `-sms` | `--sourceMethodSig` | 源/入口方法的 Soot 签名或 IDEA 引用（`Class#method(params)`） |
+| `-tms` | `--targetMethodSig` | 目标/汇点方法的 Soot 签名或 IDEA 引用 |
+| `-gt` | `--graphType` | `cg`、`cfg`（美化）、`rcfg`（原始）或 `icfg` |
+| `-r` | `--reachability` | `cg`、`cfg`、`icfg`、`bicfg` 或 `unknown`（任意入口 -> 目标汇点） |
+| `-cga` | `--callGraphAlgorithm` | `CHA`（默认）、`Spark`、`VTA` 或 `RTA` |
+| `-df` | `--dataflow` | 对源方法执行 Jimple、活跃变量、到达定值/Def-Use 与死存储分析 |
+| `-sc` | `--scan` | 扫描并列出 `--path` 下所有包、类与方法数量 |
+| `-viz` | `--visualize` | 打开现代 Swing 静态分析工作台 |
 | `-ro` | `--reportOutput` | AI 报告输出目录；不指定档位时生成推荐的三档报告包 |
 | `-dl` | `--detailLevel` | `summary`、`standard` 或 `detailed` |
 | `-gr` | `--granularity` | `package`、`class`、`method` 或 `call-site` |
-|  | `--maxDepth` | 调用图提取深度上限，默认 `12` |
+|  | `--maxDepth` | 提取深度上限，默认 `12` |
 |  | `--maxNodes` | 方法节点上限，默认 `2000` |
 |  | `--includeLibraries` | 将第三方库/JDK 方法加入快照 |
 |  | `--includeConstructors` | 将构造器和类初始化器加入快照 |
 | `-mn` | `--methodName` | 模糊搜索方法名，或解析 IDEA 引用 |
-| `-ci` | `--classInfo` | 传 `true` 时提取类信息 |
+| `-ci` | `--classInfo` | 传 `true` 时静态提取类结构、常量字段与方法复杂度 |
 | `-h` | `--help` | 显示帮助 |
 
-### 方法签名
+## CLI 快速示例
 
-Soot 完整签名：
-
-```text
-<TestCaseDroid.test.callgraph.CallGraphExamples: void diamondEntry()>
-<TestCaseDroid.test.CFG: void method2(int)>
-```
-
-也可以直接使用 IDEA 风格引用：
-
-```text
-TestCaseDroid.test.CFG#method2(int)
-TestCaseDroid.test.CFG#method2(java.lang.String)
-TestCaseDroid.test.CFG#method2()
-```
-
-没有参数列表的引用（例如 `CFG#method2`）只会在方法名唯一时解析；存在重载时返回“未找到”，避免静默选择错误的方法。
-
-## Java 调用图可视化器
-
-先打包项目，然后直接启动独立 GUI：
+### 1. 未知源方法汇点回溯（查找所有能到达危险 Sink 的入口链路）
 
 ```bash
-java -jar target/TestCaseDroid-1.4.0-gui-all.jar
-```
-
-GUI 首屏可以选择 classes 目录或 JAR、入口类、入口方法、调用图算法和
-分析边界。也可以将分析参数直接交给 GUI JAR：
-
-```bash
-java -jar target/TestCaseDroid-1.4.0-gui-all.jar \
+java -jar target/TestCaseDroid-1.5.0-cli-all.jar \
   --path target/classes \
-  --entryClass TestCaseDroid.test.callgraph.CallGraphExamples \
-  --sourceMethodSig "TestCaseDroid.test.callgraph.CallGraphExamples#diamondEntry()"
+  --entryClass TestCaseDroid.test.callgraph.StaticAnalysisFixtures \
+  --reachability unknown \
+  --targetMethodSig "TestCaseDroid.test.callgraph.StaticAnalysisFixtures#dangerSqlSink(java.lang.String)"
 ```
 
-Windows PowerShell 可以将上面的 `\` 换成反引号，或写在同一行。
-
-![纯 Java Swing 调用图查看器：左侧筛选，中间交互图，右侧节点证据与 AI 上下文](./README.assets/callgraph-explorer.png)
-
-界面提供：
-
-- `package`、`class`、`method`、`call-site` 四级结构切换；
-- 深度、库方法、构造器筛选，以及节点搜索与定位；
-- 鼠标拖拽平移，`Ctrl + 滚轮` 缩放，点击节点查看入边、出边、签名和调用点证据；
-- 递归节点、应用节点、库节点和调用点采用不同视觉编码；
-- 当前图导出 PNG，所选档位导出 JSON/Markdown，或一次导出完整 AI 报告包。
-
-库方法和构造器必须在提取快照时加入，才能在界面中随时开关：
+### 2. 方法内数据流分析（Live Variables + Def-Use + Dead Store）
 
 ```bash
-java -jar target/TestCaseDroid-1.4.0-gui-all.jar \
+java -jar target/TestCaseDroid-1.5.0-cli-all.jar \
   --path target/classes \
-  --entryClass TestCaseDroid.test.callgraph.CallGraphExamples \
-  --sourceMethodSig "TestCaseDroid.test.callgraph.CallGraphExamples#interfaceEntry()" \
-  --includeLibraries \
-  --includeConstructors \
-  --maxDepth 8 \
-  --maxNodes 1000
+  --sourceMethodSig "TestCaseDroid.test.callgraph.StaticAnalysisFixtures#dataflowTarget(int)" \
+  --dataflow
 ```
 
-## 面向 AI 的分层调用图
-
-只指定输出目录时，会生成推荐的六个文件：
+### 3. 查询 CG 菱形多路径
 
 ```bash
-java -jar target/TestCaseDroid-1.4.0-cli-all.jar \
+java -jar target/TestCaseDroid-1.5.0-cli-all.jar \
   --path target/classes \
-  --entryClass TestCaseDroid.test.callgraph.CallGraphExamples \
+  --reachability cg \
   --sourceMethodSig "TestCaseDroid.test.callgraph.CallGraphExamples#diamondEntry()" \
-  --reportOutput sootOutput/reports
-```
-
-```text
-sootOutput/reports/
-├── callgraph-summary-package.json
-├── callgraph-summary-package.md
-├── callgraph-standard-method.json
-├── callgraph-standard-method.md
-├── callgraph-detailed-call-site.json
-└── callgraph-detailed-call-site.md
-```
-
-三种详细程度：
-
-| 档位 | 默认信息预算 | 适合 AI 做什么 |
-| --- | ---: | --- |
-| `summary` | 最多 80 节点 / 160 边，省略调用点正文 | 快速理解模块边界、挑选下一步分析范围 |
-| `standard` | 最多 800 节点 / 1600 边，包含方法签名与调用类型 | 影响分析、可达性推理、识别入口/叶子/枢纽 |
-| `detailed` | 最多 10000 节点 / 20000 边，包含源码行和调用语句 | 代码审查、生成带证据的解释、精确追踪调用点 |
-
-四种结构粒度与详细程度相互独立：
-
-| 粒度 | 节点表示 | 典型用途 |
-| --- | --- | --- |
-| `package` | 包 | 系统级架构概览 |
-| `class` | 类 | 组件依赖和职责边界 |
-| `method` | 方法 | 常规调用链与影响分析 |
-| `call-site` | 方法与调用语句 | 一条边来自哪一行、哪种分派 |
-
-也可以只生成指定组合：
-
-```bash
-java -jar target/TestCaseDroid-1.4.0-cli-all.jar \
-  --path target/classes \
-  --entryClass TestCaseDroid.test.callgraph.CallGraphExamples \
-  --sourceMethodSig "TestCaseDroid.test.callgraph.CallGraphExamples#recursiveEntry()" \
-  --reportOutput sootOutput/reports \
-  --detailLevel detailed \
-  --granularity call-site
-```
-
-每份报告都包含稳定的 `testcasedroid.callgraph/1.0` schema、入口和算法、节点/边指标、报告覆盖率、遗漏数量、递归强连通分量、高扇入/高扇出节点、不可达应用方法和静态分析警告。AI 因而可以区分“确定没有边”“报告预算省略了边”和“分析本身触及上限”。
-
-推荐读取顺序是：先读 `summary-package.md` 选择关注区域，再读 `standard-method.json` 做拓扑推理，最后只在需要源码证据时读取 `detailed-call-site.json`。
-
-## 快速示例
-
-仓库内置了无第三方依赖的分析样例：
-
-```text
-TestCaseDroid.test.callgraph.CallGraphExamples
-```
-
-先执行 `mvn package`，然后可直接分析 `target/classes`。
-
-### 生成调用图
-
-```bash
-java -jar target/TestCaseDroid-1.4.0-cli-all.jar --path target/classes --entryClass TestCaseDroid.test.callgraph.CallGraphExamples --graphType cg --sourceMethodSig "TestCaseDroid.test.callgraph.CallGraphExamples#diamondEntry()" --callGraphAlgorithm CHA
-```
-
-### 查询 CG 多路径
-
-```bash
-java -jar target/TestCaseDroid-1.4.0-cli-all.jar --path target/classes --entryClass TestCaseDroid.test.callgraph.CallGraphExamples --reachability cg --sourceMethodSig "TestCaseDroid.test.callgraph.CallGraphExamples#diamondEntry()" --targetMethodSig "TestCaseDroid.test.callgraph.CallGraphExamples#diamondSink()"
-```
-
-该样例会找到三条路径：
-
-```text
-diamondEntry -> direct -> diamondSink
-diamondEntry -> left -> shared -> diamondSink
-diamondEntry -> right -> shared -> diamondSink
+  --targetMethodSig "TestCaseDroid.test.callgraph.CallGraphExamples#diamondSink()"
 ```
 
 ![CLI 输出：成功找到三条调用路径](./README.assets/cli-three-paths.png)
 
-### 查询单方法 CFG 中的调用点
+### 4. 生成面向 AI 的三档分层报告包
 
 ```bash
-java -jar target/TestCaseDroid-1.4.0-cli-all.jar --path target/classes --entryClass TestCaseDroid.test.callgraph.CallGraphExamples --reachability cfg --sourceMethodSig "TestCaseDroid.test.callgraph.CallGraphExamples#cfgEntry(int)" --targetMethodSig "TestCaseDroid.test.callgraph.CallGraphExamples#cfgSink()"
+java -jar target/TestCaseDroid-1.5.0-cli-all.jar \
+  --path target/classes \
+  --sourceMethodSig "TestCaseDroid.test.callgraph.CallGraphExamples#diamondEntry()" \
+  --reportOutput sootOutput/reports
 ```
 
-### 查询过程间可达性
+## 内置调用图样例
 
-```bash
-java -jar target/TestCaseDroid-1.4.0-cli-all.jar --path target/classes --entryClass TestCaseDroid.test.callgraph.CallGraphExamples --reachability icfg --sourceMethodSig "TestCaseDroid.test.callgraph.CallGraphExamples#recursiveEntry()" --targetMethodSig "TestCaseDroid.test.callgraph.CallGraphExamples#recursiveSink()"
-```
+仓库内置 `CallGraphExamples` 与 `StaticAnalysisFixtures` 两套无外部依赖的标准静态分析基准样例：
 
-## 调用图样例形状
-
-测试和 README 使用同一份源码，位于
-`src/main/java/TestCaseDroid/test/callgraph/CallGraphExamples.java`。
-下列 PNG 均由 `tools/ReadmeDiagramRenderer.java` 从相同图结构确定性生成，
-可以随代码更新后重新渲染。
-
-### 直连与菱形汇合
-
-```mermaid
-flowchart LR
-    E[diamondEntry] --> D[direct]
-    D --> S[diamondSink]
-    E --> L[left]
-    E --> R[right]
-    L --> M[shared]
-    R --> M
-    M --> S
-```
+- **菱形汇合（Diamond）**：保留共享汇合节点后的多条独立简单路径；
+- **互递归环（Mutual Recursion）**：有界终止并准确识别强连通分量与退出边；
+- **方法重载（Overload）**：精确区分参数签名；
+- **跨过程接口多态分派（CHA vs Spark/RTA）**：对比保守类层次分析与指针/实例化裁剪精度；
+- **非静态带参实例入口（Synthetic Allocation Harness）**：验证 `Spark`/`VTA`/`RTA` 对实例入口接收者与引用参数的分派解析。
 
 ![菱形调用图：三条路径在 shared 节点汇合](./README.assets/callgraph-diamond.png)
-
-搜索使用“每条路径自己的已访问集合”，因此 `shared` 不会被全局 visited 提前吞掉，左右两条合法路径都会保留。
-
-### 递归调用环
-
-```mermaid
-flowchart LR
-    E[recursiveEntry] --> A[recursiveA]
-    A --> B[recursiveB]
-    B --> A
-    B --> S[recursiveSink]
-```
-
-![递归调用图：带退出分支的有界调用环](./README.assets/callgraph-recursion.png)
-
-CG 搜索只枚举简单方法路径，并受 `maxDepth`、`maxPaths` 限制，所以遇到递归或互递归时能够终止。ICFG 进一步保留调用点的返回位置，返回边只会回到对应调用点。
-
-### 重载
-
-```mermaid
-flowchart LR
-    E[overloadEntry] --> I["overloaded(int)"]
-    I --> IS[intOverloadSink]
-    T["overloaded(String)"] --> TS[stringOverloadSink]
-```
-
-![重载调用图：仅 int 重载从入口可达](./README.assets/callgraph-overload.png)
-
-签名匹配包含参数类型，因此从 `overloadEntry` 可以到达 `intOverloadSink`，但不能到达 `stringOverloadSink`。
-
-### 接口动态分派
-
-```mermaid
-flowchart LR
-    E[interfaceEntry] --> API["Service.execute()"]
-    API -. CHA .-> P["PrimaryService.execute()"]
-    API -. CHA .-> S["SecondaryService.execute()"]
-    P --> PS[interfaceSink]
-    S --> SS[secondarySink]
-```
-
-![接口分派调用图：CHA 保守保留两个兼容实现](./README.assets/callgraph-interface-dispatch.png)
-
-CHA 会保守地保留兼容实现；Spark、VTA 或 RTA 通常可以减少候选边。静态分析结果表示“可能调用”，不是某次运行一定发生的调用。
-
-## Java API
-
-CG 可达性：
-
-```java
-String classes = "target/classes";
-String clazz = "TestCaseDroid.test.callgraph.CallGraphExamples";
-
-ReachabilityCG analysis = new ReachabilityCG(
-        clazz,
-        "<TestCaseDroid.test.callgraph.CallGraphExamples: void diamondSink()>",
-        "<TestCaseDroid.test.callgraph.CallGraphExamples: void diamondEntry()>",
-        classes
-);
-analysis.setMaxDepth(20);
-analysis.setMaxPaths(100);
-
-List<MethodContext> paths = analysis.analyzeCallGraph(
-        analysis.getSourceMethodContext(),
-        analysis.getTargetMethodContext()
-);
-```
-
-ICFG 可达性：
-
-```java
-ReachabilityICFG analysis = new ReachabilityICFG(clazz, classes);
-SootMethod source = Scene.v().getMethod(
-        "<TestCaseDroid.test.callgraph.CallGraphExamples: void recursiveEntry()>");
-SootMethod target = Scene.v().getMethod(
-        "<TestCaseDroid.test.callgraph.CallGraphExamples: void recursiveSink()>");
-
-List<Context> paths = analysis.inDynamicExtent(source, target);
-boolean reachable = !paths.isEmpty();
-```
-
-注意：Soot 使用 JVM 全局单例。`SootConfig` 每次分析前会执行 `G.reset()`，并串行化配置过程。不要保存一个分析的 `SootMethod`，然后启动另一个分析再继续使用旧对象。
-
-## 输出
-
-默认输出目录：
-
-```text
-sootOutput/
-├── dot/
-│   ├── cg/
-│   ├── cfg/
-│   ├── icfg/
-│   └── reachability/
-├── pic/
-    ├── cg/
-    ├── cfg/
-    ├── icfg/
-    └── reachability/
-└── reports/                  # 可选：UTF-8 JSON / Markdown AI 调用图
-```
-
-`.dot` 是权威输出。安装 Graphviz 并确保 `dot` 位于 `PATH` 后，工具会同时生成 PNG。
-
-## 测试
-
-测试不再依赖开发者机器上的 `E:\...` 路径，全部使用 Maven 的 `target/classes`，可以在 Windows、Linux 和 macOS 的 CI 中运行。
-
-当前覆盖：
-
-- 方法签名：普通方法、构造器、类初始化器、非法格式、泛型参数
-- IDEA 引用：无参、重载、泛型擦除、歧义检测、连续解析状态隔离
-- CG：直连、菱形多路径、共享节点、递归环、深度限制、重载、接口分派、不可达节点
-- CFG：分支、循环、目标调用点、不可达调用点、路径图与 witness 一一对应
-- ICFG：跨过程调用/返回、递归退出、不可达方法
-- 逆向分析：调用者链与非祖先方法
-- Soot 配置：场景重置、显式入口点、无效 classpath、无效算法
-- 报告与可视化：四级图聚合、深度/库过滤、三档 JSON/Markdown、UTF-8、无窗口 PNG 渲染
-
-运行单类测试（PowerShell 中建议给 `-Dtest` 参数加引号）：
-
-```bash
-mvn test "-Dtest=TestCaseDroid.analysis.reachability.ReachabilityCGTest"
-```
-
-测试报告位于 `target/surefire-reports`。
-
-## 语义与限制
-
-- CG、CHA、RTA、VTA、Spark 都可能产生误报；“可达”表示在所选抽象下可能存在路径。
-- CFG 分析只检查源方法内部是否能够执行到目标方法的调用语句，不会进入被调方法。
-- ICFG 会进入被调方法并匹配返回位置，但不进行常量传播、路径条件求解或完整异常建模。
-- 反射、动态类加载、JNI、`invokedynamic`、框架隐式入口点可能需要额外建模。
-- `allow_phantom_refs` 默认开启，缺失依赖不会立刻终止分析，但相应调用边可能不完整。
-- 为防止路径爆炸，路径枚举有深度和数量上限；API 可通过 `setMaxDepth`、`setMaxPaths` 调整。
-- 多个 classpath 条目必须使用当前系统的 `File.pathSeparator`：Windows 为 `;`，Linux/macOS 为 `:`。
 
 ## 项目结构
 
 ```text
 src/main/java/TestCaseDroid/
 ├── analysis/
-│   ├── info/                 # 类信息与方法签名搜索
-│   ├── reachability/         # CG / CFG / ICFG / backward reachability
-│   └── report/               # 调用图快照、聚合、洞察和 AI 报告
-├── config/SootConfig.java    # Soot 场景、classpath、入口点与算法配置
-├── graph/                    # CG / CFG / ICFG 导出
-├── test/callgraph/           # 可直接分析的调用图样例
-├── utils/                    # DOT、文件和 Soot 辅助工具
-├── visualization/            # 纯 Java Swing 调用图查看器
+│   ├── dataflow/             # 活跃变量、到达定值/Def-Use 与死存储分析
+│   ├── info/                 # 工作区扫描器、纯静态类结构提取与签名解析
+│   ├── reachability/         # CG / CFG / ICFG / 逆向 / 未知源统一可达性引擎
+│   └── report/               # 调用图/CFG/ICFG 视图构建与 AI 分层报告导出
+├── config/SootConfig.java    # Soot 4.7.1 隔离场景、算法与非静态入口合成桩配置
+├── graph/                    # DOT / PNG 图构建与导出工具
+├── test/callgraph/           # 内置静态分析与数据流标准测试靶场
+├── utils/                    # DOT、文件与 Soot 辅助工具
+├── visualization/            # FlatLaf 现代浅/深色 Swing 静态分析工作台
 └── TestCaseDroidApplication.java
 ```
-
-## CI 与自动发布
-
-仓库包含两条 GitHub Actions 流水线：
-
-- `CI`：在 Ubuntu/Windows、Java 11/17 上执行测试、打包并逐一冒烟测试四种 JAR；
-- `Release`：收到与 Maven 版本一致的 `v*` 标签后，上传四种 JAR、共享依赖 ZIP、CLI/GUI 便携包和 `SHA256SUMS.txt`，同时生成 GitHub artifact attestation。
-
-发布一个版本：
-
-```bash
-git tag -a v1.4.0 -m "TestCaseDroid 1.4.0"
-git push origin v1.4.0
-```
-
-随后可从 [GitHub Releases](https://github.com/NiceAsiv/TestCaseDroid/releases) 下载：
-
-```text
-TestCaseDroid-1.4.0-cli.jar
-TestCaseDroid-1.4.0-cli-all.jar
-TestCaseDroid-1.4.0-gui.jar
-TestCaseDroid-1.4.0-gui-all.jar
-TestCaseDroid-1.4.0-dependencies.zip
-TestCaseDroid-1.4.0-cli-portable.zip
-TestCaseDroid-1.4.0-cli-portable.tar.gz
-TestCaseDroid-1.4.0-gui-portable.zip
-TestCaseDroid-1.4.0-gui-portable.tar.gz
-SHA256SUMS.txt
-```
-
-thin JAR 必须与共享依赖 ZIP 解压出的 `lib/` 并列；`*-all.jar` 可以单文件运行。便携包已经包含相应 all JAR 和 `bin/` 启动脚本。完整的选择建议、版本号规则、手动重跑和产物验证方法见 [RELEASING.md](./RELEASING.md)。
-
-更详细的 Soot 学习笔记见 [Soot.md](./Soot.md)，相关课程资料位于 `Lecture/`。
-
-## 常见问题
-
-**提示找不到类**
-
-确认 `--path` 指向编译后的 classes 目录或 JAR，而不是源码目录；Maven 项目通常是 `target/classes`。
-
-**方法引用解析失败**
-
-重载方法必须带完整参数列表。内部类使用 JVM/Soot 类名时通常包含 `$`。
-
-**只有 DOT，没有 PNG**
-
-安装 Graphviz，并确认终端执行 `dot -V` 成功。DOT 生成不依赖 Graphviz。
-
-**调用图边太多**
-
-CHA 是保守算法。尝试 `--callGraphAlgorithm Spark`、`VTA` 或 `RTA`，并确保分析 classpath 完整。
-
-**可视化界面无法打开**
-
-确认当前环境有桌面显示服务，并且没有设置 `-Djava.awt.headless=true`。服务器或 CI 环境请使用 `--reportOutput` 和 PNG 导出。
 
 ## License
 

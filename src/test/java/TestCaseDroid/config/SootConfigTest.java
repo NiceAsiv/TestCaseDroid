@@ -46,4 +46,20 @@ class SootConfigTest {
         assertThrows(IllegalArgumentException.class,
                 () -> config.setupSoot(CLASS, true, CLASSES));
     }
+
+    @Test
+    void smartClasspathResolverNormalizesProjectRootTargetAndSubpackagesToClassesRoot() {
+        String expectedClassesRoot = Paths.get("target", "classes").toAbsolutePath().toString();
+
+        assertEquals(expectedClassesRoot,
+                ClasspathResolver.normalizeClassPathString(Paths.get("target").toAbsolutePath().toString()),
+                "selecting 'target' folder should resolve to 'target/classes' instead of 'classes.*' packages");
+        assertEquals(expectedClassesRoot,
+                ClasspathResolver.normalizeClassPathString(Paths.get(".").toAbsolutePath().normalize().toString()),
+                "selecting project root should resolve to 'target/classes'");
+        assertEquals(expectedClassesRoot,
+                ClasspathResolver.normalizeClassPathString(
+                        Paths.get("target", "classes", "TestCaseDroid", "test").toAbsolutePath().toString()),
+                "selecting a deep subpackage directory should walk up to 'target/classes'");
+    }
 }

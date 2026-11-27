@@ -33,12 +33,17 @@ public class ReachabilityICFG {
     private int maxPaths = 100;
 
     public ReachabilityICFG(String targetClass) {
-        new SootConfig().setupSoot(targetClass, true);
-        this.icfg = new JimpleBasedInterproceduralCFG();
+        this(targetClass, null, "CHA");
     }
 
     public ReachabilityICFG(String targetClass, String classPath) {
-        new SootConfig().setupSoot(targetClass, true, classPath);
+        this(targetClass, classPath, "CHA");
+    }
+
+    public ReachabilityICFG(String targetClass, String classPath, String callGraphAlgorithm) {
+        SootConfig config = new SootConfig();
+        config.setCallGraphAlgorithm(callGraphAlgorithm);
+        config.setupSoot(targetClass, true, classPath);
         this.icfg = new JimpleBasedInterproceduralCFG();
     }
 

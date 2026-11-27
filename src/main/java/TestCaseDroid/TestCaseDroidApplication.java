@@ -1,8 +1,15 @@
 package TestCaseDroid;
 
+import TestCaseDroid.analysis.dataflow.DataFlowAnalyzer;
 import TestCaseDroid.analysis.info.ClassInfoExtractor;
 import TestCaseDroid.analysis.info.SignatureSearch;
-import TestCaseDroid.analysis.reachability.*;
+import TestCaseDroid.analysis.info.WorkspaceScanner;
+import TestCaseDroid.analysis.reachability.BackwardReachabilityICFG;
+import TestCaseDroid.analysis.reachability.MethodContext;
+import TestCaseDroid.analysis.reachability.ReachabilityCFG;
+import TestCaseDroid.analysis.reachability.ReachabilityCG;
+import TestCaseDroid.analysis.reachability.ReachabilityICFG;
+import TestCaseDroid.analysis.reachability.UnifiedReachabilityAnalyzer;
 import TestCaseDroid.analysis.report.CallGraphAnalysisOptions;
 import TestCaseDroid.analysis.report.CallGraphAnalyzer;
 import TestCaseDroid.analysis.report.CallGraphDetailLevel;
@@ -13,7 +20,13 @@ import TestCaseDroid.graph.BuildCallGraphForJar;
 import TestCaseDroid.graph.BuildControlFlowGraph;
 import TestCaseDroid.graph.BuildICFG;
 import TestCaseDroid.visualization.CallGraphVisualizer;
-import org.apache.commons.cli.*;
+import org.apache.commons.cli.CommandLine;
+import org.apache.commons.cli.CommandLineParser;
+import org.apache.commons.cli.DefaultParser;
+import org.apache.commons.cli.HelpFormatter;
+import org.apache.commons.cli.Option;
+import org.apache.commons.cli.Options;
+import org.apache.commons.cli.ParseException;
 
 import java.awt.GraphicsEnvironment;
 import java.io.IOException;
@@ -22,6 +35,7 @@ import java.nio.file.Paths;
 
 public class TestCaseDroidApplication {
     public static void main(String[] args) {
+        TestCaseDroid.visualization.CallGraphGuiApplication.normalizeWindowsConsoleEncoding();
         Options options = getOptions();
         CommandLineParser parser = new DefaultParser();
         HelpFormatter formatter = new HelpFormatter();
@@ -50,23 +64,96 @@ public class TestCaseDroidApplication {
         String methodName = cmd.getOptionValue("methodName");
         String callGraphAlgorithm = cmd.getOptionValue("callGraphAlgorithm", "CHA");
         boolean visualize = cmd.hasOption("visualize");
+        boolean dataflow = cmd.hasOption("dataflow");
+        boolean scan = cmd.hasOption("scan");
         String reportOutput = cmd.getOptionValue("reportOutput");
 
-
-        // check if the process path is set
         if (classPath == null) {
             System.out.println("Error: The path is not specified.");
             formatter.printHelp("usage: TestCaseDroid", options, true);
             return;
         }
-        if (classNameForAnalysis == null) {
+
+        if (scan) {
+            WorkspaceScanner.WorkspaceIndex index = WorkspaceScanner.scan(classPath);
+            System.out.printf("Scanned workspace '%s' in %d ms: %d packages, %d classes, %d methods%n",
+                    classPath, index.getScanDurationMs(),
+                    index.getPackages().size(), index.getClasses().size(), index.getMethods().size());
+            for (WorkspaceScanner.ClassSummary cls : index.getClasses()) {
+                System.out.printf("  [%s] %s (%d methods)%n",
+                        cls.getKindBadge(), cls.getClassName(), cls.getMethods().size());
+            }
+            if (!visualize && reportOutput == null && reachabilityType == null
+                    && graphType == null && !dataflow && extraInfo == null && !cmd.hasOption("methodName")) {
+                return;
+            }
+        }
+
+        // Infer entryClass from sourceMethodSig or targetMethodSig when omitted
+        if (classNameForAnalysis == null || classNameForAnalysis.trim().isEmpty()) {
+            if (sourceMethodSig != null && !sourceMethodSig.trim().isEmpty()) {
+                try {
+                    classNameForAnalysis = DataFlowAnalyzer.extractClassFromSignature(sourceMethodSig);
+                } catch (IllegalArgumentException ignored) {
+                    // Handled below if entryClass is strictly required.
+                }
+            } else if ("unknown".equalsIgnoreCase(reachabilityType)
+                    || "unknown-source".equalsIgnoreCase(reachabilityType)) {
+                classNameForAnalysis = null;
+            } else if (targetMethodSig != null && !targetMethodSig.trim().isEmpty()
+                    && "bicfg".equalsIgnoreCase(reachabilityType)) {
+                try {
+                    classNameForAnalysis = DataFlowAnalyzer.extractClassFromSignature(targetMethodSig);
+                } catch (IllegalArgumentException ignored) {
+                    // Handled below.
+                }
+            }
+        }
+
+        boolean unknownSourceReachability = "unknown".equalsIgnoreCase(reachabilityType)
+                || "unknown-source".equalsIgnoreCase(reachabilityType)
+                || ("bicfg".equalsIgnoreCase(reachabilityType) && sourceMethodSig == null && targetMethodSig != null);
+
+        if (classNameForAnalysis == null && !unknownSourceReachability) {
+            if (visualize) {
+                if (GraphicsEnvironment.isHeadless()) {
+                    System.out.println("Error: Swing visualization is unavailable in a headless environment.");
+                } else {
+                    CallGraphVisualizer.openWorkbench(classPath);
+                }
+                return;
+            }
             System.out.println("Error: The entry class is not specified.");
             formatter.printHelp("usage: TestCaseDroid", options, true);
             return;
         }
 
+        if (dataflow) {
+            if (sourceMethodSig == null) {
+                System.out.println("Error: --sourceMethodSig is required for --dataflow.");
+                return;
+            }
+            String resolved = UnifiedReachabilityAnalyzer.resolveMethodSignature(sourceMethodSig, classPath);
+            if (resolved == null) {
+                System.out.println("Error: The source method is not found.");
+                return;
+            }
+            DataFlowAnalyzer.MethodDataFlowSnapshot df =
+                    DataFlowAnalyzer.analyze(classNameForAnalysis, resolved, classPath);
+            System.out.print(df.formatReport());
+        }
+
         if (visualize || reportOutput != null) {
             if (sourceMethodSig == null) {
+                if (visualize && reportOutput == null) {
+                    if (GraphicsEnvironment.isHeadless()) {
+                        System.out.println("Error: Swing visualization is unavailable "
+                                + "in a headless environment. Use --reportOutput instead.");
+                    } else {
+                        CallGraphVisualizer.openWorkbench(classPath);
+                    }
+                    return;
+                }
                 System.out.println("Error: --sourceMethodSig is required for visualization and reports.");
                 formatter.printHelp("usage: TestCaseDroid", options, true);
                 return;
@@ -126,26 +213,51 @@ public class TestCaseDroidApplication {
         }
 
         if (reachabilityType != null) {
-            // check if the source method and target method is not null
-            if (sourceMethodSig == null || targetMethodSig == null) {
+            if (unknownSourceReachability) {
+                if (targetMethodSig == null) {
+                    System.out.println("Error: --targetMethodSig is required for unknown-source reachability.");
+                    formatter.printHelp("usage: TestCaseDroid", options, true);
+                    return;
+                }
+                UnifiedReachabilityAnalyzer.ReachabilityResult res =
+                        UnifiedReachabilityAnalyzer.analyze(
+                                UnifiedReachabilityAnalyzer.Mode.UNKNOWN_SOURCE,
+                                classNameForAnalysis,
+                                null,
+                                targetMethodSig,
+                                classPath,
+                                callGraphAlgorithm,
+                                integerOption(cmd, "maxDepth", 100),
+                                100);
+                if (!res.isReachable()) {
+                    System.out.println("No application entry method can reach " + res.getTargetMethodSignature());
+                } else {
+                    System.out.println("Found " + res.getPaths().size()
+                            + " caller paths reaching " + res.getTargetMethodSignature() + ":");
+                    for (UnifiedReachabilityAnalyzer.WitnessPath wp : res.getPaths()) {
+                        System.out.println("Path " + wp.getIndex() + ":");
+                        System.out.println(String.join(" -> ", wp.getMethodSignatures()));
+                    }
+                }
+            } else if (sourceMethodSig == null || targetMethodSig == null) {
                 System.out.println("Error: The source method or target method is not specified.");
                 formatter.printHelp("usage: TestCaseDroid", options, true);
             } else {
                 if (sourceMethodSig.contains("#")) {
-                    if (SignatureSearch.getMethodSignatureByIDEARef(sourceMethodSig, classPath) == null) {
+                    sourceMethodSig = SignatureSearch.getMethodSignatureByIDEARef(sourceMethodSig, classPath);
+                    if (sourceMethodSig == null) {
                         System.out.println("Error: The source method is not found.");
                         formatter.printHelp("usage: TestCaseDroid", options, true);
                         return;
                     }
-                    sourceMethodSig = SignatureSearch.getMethodSignatureByIDEARef(sourceMethodSig, classPath);
                 }
                 if (targetMethodSig.contains("#")) {
-                    if (SignatureSearch.getMethodSignatureByIDEARef(targetMethodSig, classPath) == null) {
+                    targetMethodSig = SignatureSearch.getMethodSignatureByIDEARef(targetMethodSig, classPath);
+                    if (targetMethodSig == null) {
                         System.out.println("Error: The target method is not found.");
                         formatter.printHelp("usage: TestCaseDroid", options, true);
                         return;
                     }
-                    targetMethodSig = SignatureSearch.getMethodSignatureByIDEARef(targetMethodSig, classPath);
                 }
 
                 MethodContext sourceMethodContext = new MethodContext(sourceMethodSig);
@@ -157,22 +269,22 @@ public class TestCaseDroidApplication {
                         reachabilityCG.runAnalysis();
                         break;
                     case "icfg":
-                        ReachabilityICFG reachabilityICFG = new ReachabilityICFG(classNameForAnalysis, classPath);
+                        ReachabilityICFG reachabilityICFG = new ReachabilityICFG(
+                                classNameForAnalysis, classPath, callGraphAlgorithm);
                         reachabilityICFG.runAnalysis(sourceMethodContext, targetMethodContext);
                         break;
                     case "cfg":
                         ReachabilityCFG reachabilityCFG = new ReachabilityCFG(classNameForAnalysis, sourceMethodContext,
                                 targetMethodContext, classPath);
                         reachabilityCFG.runAnalysisUsingMarkNode();
-//                        reachabilityCFG.runAnalysis();
                         break;
                     case "bicfg":
                         BackwardReachabilityICFG backwardReachabilityICFG = new BackwardReachabilityICFG(
-                                classNameForAnalysis, classPath);
+                                classNameForAnalysis, classPath, callGraphAlgorithm);
                         backwardReachabilityICFG.runAnalysis(sourceMethodContext, targetMethodContext);
                         break;
                     default:
-                        System.out.println("Error: Invalid reachability analysis type. Use 'cg' 'cfg' or 'icfg'.");
+                        System.out.println("Error: Invalid reachability analysis type. Use 'cg', 'cfg', 'icfg', 'bicfg', or 'unknown'.");
                         formatter.printHelp("usage: TestCaseDroid", options, true);
                         break;
                 }
@@ -185,12 +297,12 @@ public class TestCaseDroidApplication {
                 formatter.printHelp("usage: TestCaseDroid", options, true);
             } else {
                 if (sourceMethodSig.contains("#")) {
-                    if (SignatureSearch.getMethodSignatureByIDEARef(sourceMethodSig, classPath) == null) {
+                    sourceMethodSig = SignatureSearch.getMethodSignatureByIDEARef(sourceMethodSig, classPath);
+                    if (sourceMethodSig == null) {
                         System.out.println("Error: The source method is not found.");
                         formatter.printHelp("usage: TestCaseDroid", options, true);
                         return;
                     }
-                    sourceMethodSig = SignatureSearch.getMethodSignatureByIDEARef(sourceMethodSig, classPath);
                 }
                 MethodContext sourceMethodContext = new MethodContext(sourceMethodSig);
                 switch (graphType) {
@@ -207,15 +319,17 @@ public class TestCaseDroidApplication {
                                 sourceMethodContext);
                         break;
                     case "icfg":
-                        BuildICFG.buildICFGForClass(classPath, classNameForAnalysis, sourceMethodContext);
+                        BuildICFG.buildICFGForClass(
+                                classPath, callGraphAlgorithm, classNameForAnalysis, sourceMethodContext);
                         break;
                     default:
-                        System.out.println("Error: Invalid graph type. Use 'cg', 'cfg','icfg', or 'bicfg'.");
+                        System.out.println("Error: Invalid graph type. Use 'cg', 'cfg', 'rcfg', or 'icfg'.");
                         formatter.printHelp("usage: TestCaseDroid", options, true);
                         break;
                 }
             }
         }
+
         if (cmd.hasOption("methodName")) {
             if (methodName != null && !methodName.isEmpty()) {
                 if (methodName.contains("#")) {
@@ -232,112 +346,53 @@ public class TestCaseDroidApplication {
                 }
             }
         }
-        if (extraInfo != null) {
-            if (extraInfo.equals("true")) {
-                ClassInfoExtractor.runAnalysis(classNameForAnalysis, classPath);
-            }
+        if ("true".equalsIgnoreCase(extraInfo)) {
+            ClassInfoExtractor.runAnalysis(classNameForAnalysis, classPath);
         }
-
     }
 
-    /**
-     * Get the command line options
-     * 
-     * @return Options
-     */
     private static Options getOptions() {
         Options options = new Options();
-        // 帮助选项
-        Option help = new Option("h", "help", false, "display help");
-        options.addOption(help);
-
-        // class path选项 要分析的jar包路径或者class文件路径(对于maven项目，可以需要指定至target/classes目录)
-        Option path = new Option("p", "path", true, "select jar path or class file path, e.g.,-p /path/target/classes");
-        path.setRequired(false);
-        options.addOption(path);
-
-        // 输入要分析的类名
-        Option entryClass = new Option("ec", "entryClass", true,
-                "entry class for analysis e.g., -ec TestCaseDroid.test.CallGraphs");
-        entryClass.setRequired(false);
-        options.addOption(entryClass);
-
-        Option entryMethodSig = new Option("sms", "sourceMethodSig", true,
-                "entry source method signature for analysis or graph build e.g., -sms <TestCaseDroid.test.CallGraphs: void main(java.lang.String[])>"
-                        +
-                        " or -sms use idea reference like TestCaseDroid.test.CFG#method2(int)");
-        entryMethodSig.setRequired(false);
-        options.addOption(entryMethodSig);
-
-        Option targetMethodSig = new Option("tms", "targetMethodSig", true,
-                "target method signature for analysis e.g., -tms <TestCaseDroid.test.CallGraphs: void main(java.lang.String[])>"
-                        +
-                        " or -tms use idea reference like TestCaseDroid.test.CFG#main");
-        targetMethodSig.setRequired(false);
-        options.addOption(targetMethodSig);
-
-        // graph选项 选择分析的图类型
-
-        Option graphType = new Option("gt", "graphType", true,
-                "select graph type that you want to build, including 'cg', 'cfg'(pretty),'rcfg'(raw),'icfg' e.g., -gt cfg");
-        graphType.setRequired(false);
-        options.addOption(graphType);
-
-        // 可达性分析
-        Option reachability = new Option("r", "reachability", true,
-                "select reachability analysis type, including 'cg', 'cfg', 'icfg', 'bicfg'(backward icfg) e.g., -r bicfg");
-        reachability.setRequired(false);
-        options.addOption(reachability);
-
-        Option callGraphAlgorithm = new Option("cga", "callGraphAlgorithm", true,
-                "call graph algorithm: CHA (default), Spark, VTA, or RTA");
-        callGraphAlgorithm.setRequired(false);
-        options.addOption(callGraphAlgorithm);
-
-        Option visualize = new Option("viz", "visualize", false,
-                "open the Java Swing call-graph explorer");
-        options.addOption(visualize);
-
-        Option reportOutput = new Option("ro", "reportOutput", true,
-                "write UTF-8 JSON and Markdown AI reports to this directory");
-        options.addOption(reportOutput);
-
-        Option detailLevel = new Option("dl", "detailLevel", true,
-                "report detail: summary, standard, or detailed");
-        options.addOption(detailLevel);
-
-        Option granularity = new Option("gr", "granularity", true,
-                "graph granularity: package, class, method, or call-site");
-        options.addOption(granularity);
-
-        Option maxDepth = new Option(null, "maxDepth", true,
-                "maximum call depth for visualization/report extraction (default: 12)");
-        options.addOption(maxDepth);
-
-        Option maxNodes = new Option(null, "maxNodes", true,
-                "maximum extracted method nodes (default: 2000)");
-        options.addOption(maxNodes);
-
-        Option includeLibraries = new Option(null, "includeLibraries", false,
-                "include library methods in the snapshot");
-        options.addOption(includeLibraries);
-
-        Option includeConstructors = new Option(null, "includeConstructors", false,
-                "include constructors and static initializers in the snapshot");
-        options.addOption(includeConstructors);
-
-        // 是否要查找方法签名
-        Option searchMethodSig = new Option("mn", "methodName", true,
-                "if you want to find method signature by method name, e.g., -mn method2 or -mn TestCaseDroid.test.CFG.method2(int)");
-        searchMethodSig.setRequired(false);
-        options.addOption(searchMethodSig);
-
-        // 是否要提取类信息
-        Option classInfo = new Option("ci", "classInfo", true, "if extract class information, e.g., -ci true");
-        classInfo.setRequired(false);
-        options.addOption(classInfo);
+        options.addOption(new Option("h", "help", false, "display help"));
+        options.addOption(new Option("p", "path", true,
+                "select jar path or class file path, e.g., -p target/classes"));
+        options.addOption(new Option("ec", "entryClass", true,
+                "entry class for analysis (optional when inferred from -sms or using -r unknown)"));
+        options.addOption(new Option("sms", "sourceMethodSig", true,
+                "source/entry method signature (<Class: ret m(args)> or Class#method(args))"));
+        options.addOption(new Option("tms", "targetMethodSig", true,
+                "target/sink method signature (<Class: ret m(args)> or Class#method(args))"));
+        options.addOption(new Option("gt", "graphType", true,
+                "graph type to build: 'cg', 'cfg' (pretty), 'rcfg' (raw), or 'icfg'"));
+        options.addOption(new Option("r", "reachability", true,
+                "reachability mode: 'cg', 'cfg', 'icfg', 'bicfg', or 'unknown' (any entry -> sink)"));
+        options.addOption(new Option("cga", "callGraphAlgorithm", true,
+                "call graph algorithm: CHA (default), Spark, VTA, or RTA"));
+        options.addOption(new Option("df", "dataflow", false,
+                "run intra-procedural Jimple, Live Variables, Reaching Definitions & Dead-Store analysis"));
+        options.addOption(new Option("sc", "scan", false,
+                "scan and list all application packages, classes, and methods in --path"));
+        options.addOption(new Option("viz", "visualize", false,
+                "open the modern Java Swing static analysis workbench"));
+        options.addOption(new Option("ro", "reportOutput", true,
+                "write UTF-8 JSON and Markdown AI reports to this directory"));
+        options.addOption(new Option("dl", "detailLevel", true,
+                "report detail: summary, standard, or detailed"));
+        options.addOption(new Option("gr", "granularity", true,
+                "graph granularity: package, class, method, or call-site"));
+        options.addOption(new Option(null, "maxDepth", true,
+                "maximum call depth for visualization/report extraction (default: 12)"));
+        options.addOption(new Option(null, "maxNodes", true,
+                "maximum extracted method nodes (default: 2000)"));
+        options.addOption(new Option(null, "includeLibraries", false,
+                "include library methods in the snapshot"));
+        options.addOption(new Option(null, "includeConstructors", false,
+                "include constructors and static initializers in the snapshot"));
+        options.addOption(new Option("mn", "methodName", true,
+                "search method signature by method name or IDEA reference"));
+        options.addOption(new Option("ci", "classInfo", true,
+                "extract static class structure, fields, constants, and complexity (-ci true)"));
         return options;
-
     }
 
     private static int integerOption(CommandLine commandLine,

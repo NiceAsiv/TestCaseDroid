@@ -4,84 +4,122 @@ import TestCaseDroid.analysis.reachability.MethodContext;
 import TestCaseDroid.config.SootConfig;
 import TestCaseDroid.utils.DotGraphWrapper;
 import TestCaseDroid.utils.SootUtils;
+import lombok.Setter;
 import soot.MethodOrMethodContext;
 import soot.Scene;
+import soot.SceneTransformer;
 import soot.SootMethod;
 import soot.jimple.toolkits.callgraph.CallGraph;
 import soot.jimple.toolkits.callgraph.Targets;
 
-import java.util.ArrayDeque;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.Iterator;
+import java.util.LinkedList;
+import java.util.List;
+import java.util.Map;
 import java.util.Queue;
 import java.util.Set;
 
-/** Builds and exports a call graph rooted at one method. */
-public final class BuildCallGraphForJar {
-    private BuildCallGraphForJar() {
+public class BuildCallGraphForJar extends SceneTransformer {
+
+    @Setter
+    private static MethodContext entryMethodContext;
+
+    public static void main(String[] args) {
+        buildCallGraphForJar(
+                "target/classes",
+                "TestCaseDroid.test.callgraph.CallGraphExamples",
+                new MethodContext("<TestCaseDroid.test.callgraph.CallGraphExamples: void diamondEntry()>"));
     }
 
-    public static void buildCallGraphForJar(String targetPath, String callGraphAlgorithm,
-                                             String entryClassName, MethodContext entryMethod) {
-        SootConfig config = new SootConfig();
-        config.setCallGraphAlgorithm(callGraphAlgorithm);
-        build(targetPath, entryClassName, entryMethod, config);
+    public static void buildCallGraphForJar(String targetJarPath,
+                                            String callGraphAlgorithm,
+                                            String entryClassName,
+                                            MethodContext entryMethod) {
+        SootConfig sootConfig = new SootConfig();
+        sootConfig.setCallGraphAlgorithm(callGraphAlgorithm);
+        runBuild(sootConfig, targetJarPath, entryClassName, entryMethod);
     }
 
-    public static void buildCallGraphForJar(String targetPath, String entryClassName,
-                                             MethodContext entryMethod) {
-        build(targetPath, entryClassName, entryMethod, new SootConfig());
+    public static void buildCallGraphForJar(String targetJarPath,
+                                            String entryClassName,
+                                            MethodContext entryMethod) {
+        SootConfig sootConfig = new SootConfig();
+        runBuild(sootConfig, targetJarPath, entryClassName, entryMethod);
     }
 
-    private static void build(String targetPath, String entryClassName,
-                              MethodContext entryMethod, SootConfig config) {
+    private static void runBuild(SootConfig sootConfig,
+                                 String targetJarPath,
+                                 String entryClassName,
+                                 MethodContext entryMethod) {
         if (entryMethod == null) {
             throw new IllegalArgumentException("Entry method must not be null");
         }
-        config.setupSoot(entryClassName, true, targetPath,
+        setEntryMethodContext(entryMethod);
+        sootConfig.setupSoot(
+                entryClassName,
+                true,
+                targetJarPath,
                 Collections.singletonList(entryMethod.getMethodSignature()));
-
-        SootMethod root = Scene.v().getMethod(entryMethod.getMethodSignature());
-        DotGraphWrapper graph = new DotGraphWrapper(
-                "The call graph of " + entryMethod.getClassName() + "." + entryMethod.getMethodName());
-        int edges = visit(Scene.v().getCallGraph(), root, graph);
-        System.out.println("Entry method: " + root);
-        System.out.println("Total number of edges: " + edges);
-        graph.plot("cg", entryMethod.getClassName() + "." + entryMethod.getMethodName());
+        SootUtils.isApplicationClass(entryClassName);
+        SootUtils.reportSootEntryPointsInfo();
+        renderCallGraphFromScene(entryMethod);
     }
 
-    private static int visit(CallGraph callGraph, SootMethod root, DotGraphWrapper graph) {
-        Queue<SootMethod> worklist = new ArrayDeque<>();
-        Set<String> visitedMethods = new HashSet<>();
-        Set<String> visitedEdges = new HashSet<>();
-        worklist.add(root);
-        graph.drawNode(root.getSignature());
+    private static void renderCallGraphFromScene(MethodContext context) {
+        CallGraph callGraph = Scene.v().getCallGraph();
+        DotGraphWrapper dotGraph = new DotGraphWrapper(
+                "The call graph of " + context.getClassName() + "." + context.getMethodName());
+        List<SootMethod> sootEntryMethods = Scene.v().getEntryPoints();
+        for (SootMethod entryMethod : sootEntryMethods) {
+            System.out.println("Entry method: " + entryMethod);
+            Set<String> visitedEdges = new HashSet<>();
+            int numOfEdges = visit(callGraph, entryMethod, dotGraph, visitedEdges);
+            System.out.println("Total number of edges: " + numOfEdges);
+            dotGraph.plot("cg", context.getClassName() + "." + entryMethod.getName());
+        }
+    }
+
+    private static int visit(CallGraph cg,
+                             SootMethod method,
+                             DotGraphWrapper dotGraph,
+                             Set<String> visitedEdges) {
+        Queue<SootMethod> worklist = new LinkedList<>();
+        Set<SootMethod> enqueued = new HashSet<>();
         int edgeCount = 0;
 
+        worklist.add(method);
+        enqueued.add(method);
+        dotGraph.drawNode(method.getSignature());
+
         while (!worklist.isEmpty()) {
-            SootMethod source = worklist.remove();
-            if (!visitedMethods.add(source.getSignature())) {
-                continue;
-            }
-            Iterator<MethodOrMethodContext> targets = new Targets(callGraph.edgesOutOf(source));
+            SootMethod current = worklist.poll();
+            Iterator<MethodOrMethodContext> targets = new Targets(cg.edgesOutOf(current));
             while (targets.hasNext()) {
-                SootMethod target = (SootMethod) targets.next();
-                if (target.isJavaLibraryMethod() || !SootUtils.isNotExcludedMethod(target)) {
-                    continue;
-                }
-                String edge = source.getSignature() + " -> " + target.getSignature();
-                if (visitedEdges.add(edge)) {
-                    graph.drawNode(target.getSignature());
-                    graph.drawEdge(source.getSignature(), target.getSignature());
-                    System.out.println(source + " may call " + target);
-                    edgeCount++;
-                }
-                if (!visitedMethods.contains(target.getSignature())) {
-                    worklist.add(target);
+                SootMethod tgt = (SootMethod) targets.next();
+                if (SootUtils.isNotExcludedMethod(tgt) && !tgt.isJavaLibraryMethod()) {
+                    String tgtIdentifier = tgt.getSignature();
+                    String edge = current.getSignature() + "->" + tgtIdentifier;
+                    dotGraph.drawNode(tgtIdentifier);
+                    if (visitedEdges.add(edge)) {
+                        dotGraph.drawEdge(current.getSignature(), tgtIdentifier);
+                        System.out.println(current + " may call " + tgt);
+                        edgeCount++;
+                    }
+                    if (enqueued.add(tgt)) {
+                        worklist.add(tgt);
+                    }
                 }
             }
         }
         return edgeCount;
+    }
+
+    @Override
+    protected void internalTransform(String phaseName, Map<String, String> options) {
+        if (entryMethodContext != null) {
+            renderCallGraphFromScene(entryMethodContext);
+        }
     }
 }

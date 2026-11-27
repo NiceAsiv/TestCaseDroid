@@ -39,12 +39,12 @@ public class Traverse {
 
                             for (SootField f : fs) {
                                 // 打印字段声明和类型
-                                System.out.println(f.getDeclaration());
+                                System.out.println(f.getQuotedDeclaration());
                                 System.out.println(f.getType());
                             }
                             for (SootMethod m : ms) {
                                 // 打印方法声明、返回类型和参数类型
-                                System.out.println(m.getDeclaration());
+                                System.out.println(m.getQuotedDeclaration());
                                 System.out.println(m.getReturnType());
                                 System.out.println(m.getParameterTypes());
                             }

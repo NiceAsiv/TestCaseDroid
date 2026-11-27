@@ -1,6 +1,7 @@
 package TestCaseDroid.analysis.reachability;
 
 import TestCaseDroid.config.SootConfig;
+import TestCaseDroid.utils.SootUtils;
 import lombok.Setter;
 import soot.Scene;
 import soot.SootClass;
@@ -19,6 +20,8 @@ import java.util.List;
 
 /**
  * Backward, method-sensitive reachability based on incoming call-graph edges.
+ * Supports both targeted ancestor search ({@code source -> target}) and
+ * unknown-source vulnerability/impact search ({@code any entry root -> target}).
  */
 public class BackwardReachabilityICFG {
     private final CallGraph callGraph;
@@ -28,13 +31,25 @@ public class BackwardReachabilityICFG {
     private int maxPaths = 100;
 
     public BackwardReachabilityICFG(String appMainClass) {
-        new SootConfig().setupSoot(appMainClass, true);
-        this.callGraph = Scene.v().getCallGraph();
+        this(appMainClass, null, "CHA");
     }
 
     public BackwardReachabilityICFG(String appMainClass, String classPath) {
-        new SootConfig().setupSoot(appMainClass, true, classPath);
+        this(appMainClass, classPath, "CHA");
+    }
+
+    public BackwardReachabilityICFG(String appMainClass, String classPath, String callGraphAlgorithm) {
+        SootConfig config = new SootConfig();
+        config.setCallGraphAlgorithm(callGraphAlgorithm);
+        config.setupSoot(appMainClass, true, classPath);
         this.callGraph = Scene.v().getCallGraph();
+    }
+
+    public BackwardReachabilityICFG(CallGraph callGraph) {
+        if (callGraph == null) {
+            throw new IllegalArgumentException("CallGraph must not be null");
+        }
+        this.callGraph = callGraph;
     }
 
     /**
@@ -42,6 +57,9 @@ public class BackwardReachabilityICFG {
      * An empty list means no chain was found.
      */
     public List<Context> inDynamicExtent(SootMethod source, SootMethod target) {
+        if (source == null || target == null) {
+            throw new IllegalArgumentException("Source and target methods must not be null");
+        }
         return search(target, source, false);
     }
 
@@ -53,6 +71,19 @@ public class BackwardReachabilityICFG {
                 ? target.getReachedMethod()
                 : methodOf(target.getReachedNode());
         return search(targetMethod, source, false);
+    }
+
+    /**
+     * Finds roots (main methods or entry methods without application callers)
+     * that can reach {@code targetMethod}. If {@code targetMethod} itself has
+     * no callers and is not {@code main}, an empty list is returned rather than
+     * falsely reporting an isolated method as reachable.
+     */
+    public List<Context> findUnknownSourcesForMethod(SootMethod targetMethod) {
+        if (targetMethod == null) {
+            throw new IllegalArgumentException("Target method must not be null");
+        }
+        return search(targetMethod, null, true);
     }
 
     /**
@@ -87,9 +118,15 @@ public class BackwardReachabilityICFG {
             }
 
             List<Edge> incoming = incomingApplicationEdges(method);
-            if (collectRoots && (method.isMain() || incoming.isEmpty())) {
-                results.add(current.toContext());
-                continue;
+            if (collectRoots) {
+                if (current.edgeCount() > 0 && (method.isMain() || incoming.isEmpty())) {
+                    results.add(current.toContext());
+                    continue;
+                }
+                if (current.edgeCount() == 0 && method.isMain() && incoming.isEmpty()) {
+                    results.add(current.toContext());
+                    continue;
+                }
             }
             for (Edge edge : incoming) {
                 SootMethod caller = edge.src();
@@ -106,7 +143,10 @@ public class BackwardReachabilityICFG {
         Iterator<Edge> incoming = callGraph.edgesInto(method);
         while (incoming.hasNext()) {
             Edge edge = incoming.next();
-            if (!edge.src().isJavaLibraryMethod()) {
+            SootMethod caller = edge.src();
+            if (!caller.isJavaLibraryMethod()
+                    && SootUtils.isNotExcludedMethod(caller)
+                    && SootUtils.isUserApplicationClass(caller.getDeclaringClass())) {
                 result.add(edge);
             }
         }
@@ -129,6 +169,22 @@ public class BackwardReachabilityICFG {
         }
     }
 
+    public void runUnknownSourceAnalysis(MethodContext targetMethod) {
+        SootMethod target = Scene.v().getMethod(targetMethod.getMethodSignature());
+        List<Context> paths = findUnknownSourcesForMethod(target);
+        if (paths.isEmpty()) {
+            System.out.println("No application entry method can reach " + target.getSignature());
+            return;
+        }
+        System.out.println("Found " + paths.size() + " caller paths reaching " + target.getSignature() + ":");
+        int idx = 0;
+        for (Context context : paths) {
+            idx++;
+            System.out.println("Path " + idx + ":");
+            System.out.println(context.getMethodCallStackString());
+        }
+    }
+
     private void validateBounds() {
         if (maxDepth < 0) {
             throw new IllegalStateException("maxDepth must be at least 0");
@@ -140,6 +196,9 @@ public class BackwardReachabilityICFG {
 
     private static SootMethod methodOf(Unit unit) {
         for (SootClass sootClass : Scene.v().getApplicationClasses()) {
+            if (!SootUtils.isUserApplicationClass(sootClass)) {
+                continue;
+            }
             for (SootMethod method : sootClass.getMethods()) {
                 if (method.isConcrete() && method.hasActiveBody()
                         && method.getActiveBody().getUnits().contains(unit)) {

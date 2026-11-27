@@ -4,34 +4,34 @@ import TestCaseDroid.analysis.report.CallGraphSnapshot;
 
 import javax.swing.JFrame;
 import javax.swing.SwingUtilities;
-import javax.swing.UIManager;
-import java.awt.Dimension;
 
 /**
- * Desktop launcher for the Swing call-graph explorer.
+ * Desktop launcher for the modern FlatLaf Swing static analysis workbench.
  */
 public final class CallGraphVisualizer {
     private CallGraphVisualizer() {
     }
 
     public static void open(CallGraphSnapshot snapshot) {
+        openWorkbench(snapshot);
+    }
+
+    public static void openWorkbench(String initialClassPath) {
         SwingUtilities.invokeLater(() -> {
-            useSystemLookAndFeel();
-            JFrame frame = new JFrame("TestCaseDroid Call Graph Explorer");
+            WorkbenchTheme.install(WorkbenchTheme.isDark());
+            CallGraphLaunchFrame frame = new CallGraphLaunchFrame(initialClassPath, null);
             frame.setDefaultCloseOperation(JFrame.DISPOSE_ON_CLOSE);
-            frame.setContentPane(new CallGraphViewerPanel(snapshot));
-            frame.setMinimumSize(new Dimension(1050, 680));
-            frame.setSize(1480, 900);
-            frame.setLocationByPlatform(true);
             frame.setVisible(true);
         });
     }
 
-    private static void useSystemLookAndFeel() {
-        try {
-            UIManager.setLookAndFeel(UIManager.getSystemLookAndFeelClassName());
-        } catch (Exception ignored) {
-            // The cross-platform Swing look and feel remains a safe fallback.
-        }
+    public static void openWorkbench(CallGraphSnapshot snapshot) {
+        SwingUtilities.invokeLater(() -> {
+            WorkbenchTheme.install(WorkbenchTheme.isDark());
+            String path = snapshot == null ? null : snapshot.getMetadata().getClassPath();
+            CallGraphLaunchFrame frame = new CallGraphLaunchFrame(path, snapshot);
+            frame.setDefaultCloseOperation(JFrame.DISPOSE_ON_CLOSE);
+            frame.setVisible(true);
+        });
     }
 }

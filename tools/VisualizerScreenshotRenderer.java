@@ -1,11 +1,15 @@
 package TestCaseDroid.analysis.report;
 
-import TestCaseDroid.visualization.CallGraphViewerPanel;
+import TestCaseDroid.analysis.dataflow.DataFlowAnalyzer;
+import TestCaseDroid.analysis.info.ClassInfo;
+import TestCaseDroid.analysis.info.ClassInfoExtractor;
+import TestCaseDroid.analysis.info.WorkspaceScanner;
+import TestCaseDroid.visualization.I18n;
+import TestCaseDroid.visualization.StaticAnalysisWorkbenchPanel;
+import TestCaseDroid.visualization.WorkbenchTheme;
 
 import javax.imageio.ImageIO;
-import javax.swing.JComponent;
 import javax.swing.SwingUtilities;
-import javax.swing.UIManager;
 import java.awt.Component;
 import java.awt.Container;
 import java.awt.Graphics2D;
@@ -18,13 +22,8 @@ import java.util.Collections;
 import java.util.List;
 
 /**
- * Renders the real Swing viewer into the README screenshot without opening a
- * window. Compile the project first, then run:
- *
- * javac -cp target/classes -d target/readme-tools tools/VisualizerScreenshotRenderer.java
- * java -Djava.awt.headless=true -cp "target/classes;target/readme-tools" TestCaseDroid.analysis.report.VisualizerScreenshotRenderer
- *
- * On Linux/macOS replace the classpath semicolon with a colon.
+ * Generates deterministic high-DPI Light & Dark screenshots of the modern
+ * FlatLaf Swing Static Analysis Workbench for documentation and visual QA.
  */
 public final class VisualizerScreenshotRenderer {
     private VisualizerScreenshotRenderer() {
@@ -32,31 +31,73 @@ public final class VisualizerScreenshotRenderer {
 
     public static void main(String[] args) throws Exception {
         System.setProperty("java.awt.headless", "true");
+        final WorkspaceScanner.WorkspaceIndex wsIndex = WorkspaceScanner.scan("target/classes");
+        final DataFlowAnalyzer.MethodDataFlowSnapshot df = DataFlowAnalyzer.analyze(
+                "TestCaseDroid.test.callgraph.StaticAnalysisFixtures",
+                "<TestCaseDroid.test.callgraph.StaticAnalysisFixtures: int dataflowTarget(int)>",
+                "target/classes");
+        final ClassInfo ci = ClassInfoExtractor.extractClassInfo(
+                "TestCaseDroid.test.callgraph.StaticAnalysisFixtures",
+                "target/classes");
+
         SwingUtilities.invokeAndWait(() -> {
             try {
-                UIManager.setLookAndFeel(UIManager.getCrossPlatformLookAndFeelClassName());
-                render();
+                renderLightGraphStudio(wsIndex);
+                renderDarkDataflowStudio(wsIndex, df, ci);
             } catch (Exception exception) {
                 throw new RuntimeException(exception);
             }
         });
     }
 
-    private static void render() throws Exception {
-        CallGraphViewerPanel panel = new CallGraphViewerPanel(snapshot());
-        panel.setSize(1480, 900);
+    private static void renderLightGraphStudio(WorkspaceScanner.WorkspaceIndex wsIndex) throws Exception {
+        I18n.setLang(I18n.Lang.ZH);
+        WorkbenchTheme.install(false);
+        CallGraphSnapshot snap = snapshot();
+        StaticAnalysisWorkbenchPanel panel = new StaticAnalysisWorkbenchPanel("target/classes", snap);
+        panel.loadWorkspaceIndex(wsIndex);
+        panel.getCanvas().setHighlightedPath(Arrays.asList(
+                "<demo.checkout.OrderService: void checkout()>",
+                "<demo.checkout.OrderService: void charge()>",
+                "<demo.checkout.OrderService: void retryPayment()>"));
+        panel.setSize(1540, 920);
         layout(panel);
 
-        BufferedImage image = new BufferedImage(1480, 900, BufferedImage.TYPE_INT_ARGB);
+        BufferedImage image = new BufferedImage(1540, 920, BufferedImage.TYPE_INT_ARGB);
         Graphics2D graphics = image.createGraphics();
-        graphics.setRenderingHint(RenderingHints.KEY_ANTIALIASING,
-                RenderingHints.VALUE_ANTIALIAS_ON);
+        graphics.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+        graphics.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
         panel.printAll(graphics);
         graphics.dispose();
 
         File output = new File("README.assets/callgraph-explorer.png");
         ImageIO.write(image, "png", output);
-        System.out.println("Rendered " + output.getAbsolutePath());
+        System.out.println("Rendered Light Workbench -> " + output.getAbsolutePath());
+    }
+
+    private static void renderDarkDataflowStudio(WorkspaceScanner.WorkspaceIndex wsIndex,
+                                                 DataFlowAnalyzer.MethodDataFlowSnapshot df,
+                                                 ClassInfo ci) throws Exception {
+        I18n.setLang(I18n.Lang.EN);
+        WorkbenchTheme.install(true);
+        StaticAnalysisWorkbenchPanel panel = new StaticAnalysisWorkbenchPanel("target/classes", snapshot());
+        panel.loadWorkspaceIndex(wsIndex);
+        panel.loadDataFlowSnapshot(df, ci);
+        panel.selectStudioTab(2);
+        panel.setSize(1540, 920);
+        layout(panel);
+
+        BufferedImage image = new BufferedImage(1540, 920, BufferedImage.TYPE_INT_ARGB);
+        Graphics2D graphics = image.createGraphics();
+        graphics.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+        graphics.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
+        panel.printAll(graphics);
+        graphics.dispose();
+
+        File output = new File("README.assets/workbench-dark.png");
+        ImageIO.write(image, "png", output);
+        System.out.println("Rendered Dark Workbench -> " + output.getAbsolutePath());
+        WorkbenchTheme.install(false);
     }
 
     private static void layout(Component component) {
@@ -72,12 +113,12 @@ public final class VisualizerScreenshotRenderer {
     private static CallGraphSnapshot snapshot() {
         String owner = "demo.checkout.OrderService";
         List<CallGraphSnapshot.MethodNode> nodes = new ArrayList<>();
-        nodes.add(node(owner, "checkout", 0, false));
-        nodes.add(node(owner, "validate", 1, false));
-        nodes.add(node(owner, "reserveInventory", 1, false));
-        nodes.add(node(owner, "charge", 1, false));
-        nodes.add(node(owner, "audit", 2, false));
-        CallGraphSnapshot.MethodNode retry = node(owner, "retryPayment", 2, true);
+        nodes.add(node(owner, "checkout", 0));
+        nodes.add(node(owner, "validate", 1));
+        nodes.add(node(owner, "reserveInventory", 1));
+        nodes.add(node(owner, "charge", 1));
+        nodes.add(node(owner, "audit", 2));
+        CallGraphSnapshot.MethodNode retry = node(owner, "retryPayment", 2);
         retry.setRecursive(true);
         nodes.add(retry);
 
@@ -93,7 +134,7 @@ public final class VisualizerScreenshotRenderer {
                 new CallGraphSnapshot.Metadata(
                         owner,
                         nodes.get(0).getId(),
-                        "CHA",
+                        "SPARK",
                         "target/classes",
                         12,
                         2000,
@@ -105,12 +146,11 @@ public final class VisualizerScreenshotRenderer {
                 Collections.singletonList(
                         "<demo.checkout.LegacyPayment: void unused()>"),
                 Collections.singletonList(
-                        "Static call graphs may over-approximate runtime dispatch."),
+                        "Spark pointer analysis pruned uninstantiated gateway subtypes."),
                 false);
     }
 
-    private static CallGraphSnapshot.MethodNode node(
-            String owner, String name, int depth, boolean recursive) {
+    private static CallGraphSnapshot.MethodNode node(String owner, String name, int depth) {
         return new CallGraphSnapshot.MethodNode(
                 "<" + owner + ": void " + name + "()>",
                 "demo.checkout",
@@ -128,17 +168,16 @@ public final class VisualizerScreenshotRenderer {
                 40 + depth * 30);
     }
 
-    private static CallGraphSnapshot.CallEdge edge(
-            String id,
-            CallGraphSnapshot.MethodNode source,
-            CallGraphSnapshot.MethodNode target,
-            int line,
-            String statement) {
+    private static CallGraphSnapshot.CallEdge edge(String id,
+                                                   CallGraphSnapshot.MethodNode source,
+                                                   CallGraphSnapshot.MethodNode target,
+                                                   int line,
+                                                   String statement) {
         return new CallGraphSnapshot.CallEdge(
                 id,
                 source.getId(),
                 target.getId(),
-                "STATIC",
+                "VIRTUAL",
                 statement,
                 line,
                 true,
