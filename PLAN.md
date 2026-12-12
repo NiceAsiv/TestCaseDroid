@@ -10,7 +10,7 @@
 - [x] 3. 评测中心：在 CLI 与 Desktop Full 中分别呈现 EngineBench、EvidenceBench、AgentBench；分开记录覆盖率、错误排除与未判定。提供可离线复现且不产生模型费用的测试；不能把规则测试包装成模型准确率。
 - [x] 4. Windows MSI：构建包含 Electron、JRE、引擎和许可文件的安装包，支持开始菜单、卸载与升级；验证包内容和解包后运行。实际安装、旧版升级和卸载优先在 CI 的隔离 Windows runner 验证，不改用户机器的已安装程序。
 - [x] 5. 完善 CI、发布清单、校验和、使用文档及真实界面截图。保留现有 CLI、Swing 和 Desktop ZIP。核验 Maven、桌面端与离线模型模拟器。
-- [ ] 6. 复核待提交清单和敏感信息，提交并推送至 GitHub，核对远端 SHA、CI 和 MSI 可获取性。任何未通过的验证明确记录，不冒充已通过，不强推或覆盖旧发布。
+- [x] 6. 复核待提交清单和敏感信息，提交并推送至 GitHub，核对远端 SHA、CI 和 MSI 可获取性。任何未通过的验证明确记录，不冒充已通过，不强推或覆盖旧发布。
 
 ## 调整记录
 
@@ -20,3 +20,9 @@
 - 实测：Maven 75 项通过；可执行 CLI 与桌面内置 Java 均通过 7 项现场分析、285 项归档核对（含总量）、12 项离线协议检查。归档中 213 条有路径，126 条可判定，87 条未判定，另有 71 条对照。桌面回归通过；截图发现筛选框被全局样式挤窄，增加宽度断言。
 - Windows：MSI 与 ZIP 构建成功，msiexec /a 返回 0，310 个文件逐个 SHA-256 与便携目录一致，解包 EXE 的完整桌面回归通过。未在用户主机安装软件。升级演练采用相同内容的低版本号测试包，不能代表历史版本数据迁移；MSI 未做 Authenticode 签名。
 - 文档、真实桌面截图、Windows 打包/校验工作流、发行清单和各平台自检工件已补齐。本地 75 项 Java、2 项模拟模型、便携版和解包版桌面测试通过。远端工作流需推送后核实。
+- 2026-12-13：源码提交 [20f98f6](https://github.com/NiceAsiv/TestCaseDroid/commit/20f98f6ceef5b4caf9f54969f64a01728fa5caef) 已推送，工作流与源码版本一致。已核对忽略项、敏感信息和远端 SHA。[CI 48995795773](https://github.com/NiceAsiv/TestCaseDroid/actions/runs/48995795773) 五项成功：Windows / Ubuntu × Java 11 / 17 的 304 条检查逐项与本地一致；Windows 桌面版完成便携启动、安装、同内容低版本升级、安装后启动、卸载。[Windows 工件](https://github.com/NiceAsiv/TestCaseDroid/actions/runs/48995795773/artifacts/16626001128) 包含 MSI、ZIP 与该次构建的校验文件；工件有保留期限，过期可重跑 CI。
+- 独立复跑：用本地 CLI 全依赖包从校验过摘要的 Juliet Java 1.3 归档重新编译 193 个文件，284 条结果与证据逐条一致；Commons IO 合成下游的三组对照 JSON 语义一致。未执行样例缺陷、未调用付费模型。替换筛选框样式后的截图及回归已通过。
+
+## 后续验收边界
+
+正式发行前仍需 Windows 发布者签名、历史版本迁移验证和按项目隔离的独立验证集。未判定的 87 项保持待复核，禁止按安全结案。后续产品化事项见[复核能力与验收建议](docs/reachability-readiness.md)。
