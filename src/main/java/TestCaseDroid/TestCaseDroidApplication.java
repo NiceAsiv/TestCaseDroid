@@ -4,11 +4,11 @@ import TestCaseDroid.analysis.dataflow.DataFlowAnalyzer;
 import TestCaseDroid.analysis.info.ClassInfoExtractor;
 import TestCaseDroid.analysis.info.SignatureSearch;
 import TestCaseDroid.analysis.info.WorkspaceScanner;
-import TestCaseDroid.analysis.reachability.BackwardReachabilityICFG;
+import TestCaseDroid.analysis.evidence.ReviewEvidence;
+import TestCaseDroid.agent.MiniSweAgent;
+import TestCaseDroid.analysis.reachability.ReachabilityReport;
+import TestCaseDroid.analysis.reachability.KnownSite;
 import TestCaseDroid.analysis.reachability.MethodContext;
-import TestCaseDroid.analysis.reachability.ReachabilityCFG;
-import TestCaseDroid.analysis.reachability.ReachabilityCG;
-import TestCaseDroid.analysis.reachability.ReachabilityICFG;
 import TestCaseDroid.analysis.reachability.UnifiedReachabilityAnalyzer;
 import TestCaseDroid.analysis.report.CallGraphAnalysisOptions;
 import TestCaseDroid.analysis.report.CallGraphAnalyzer;
@@ -30,6 +30,7 @@ import org.apache.commons.cli.ParseException;
 
 import java.awt.GraphicsEnvironment;
 import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 
@@ -54,6 +55,17 @@ public class TestCaseDroidApplication {
             return;
         }
 
+        if (cmd.hasOption("benchmark")) {
+            try {
+                var checks = TestCaseDroid.analysis.benchmark.BenchmarkCenter.run();
+                Path output = Path.of(cmd.getOptionValue("benchmark")).toAbsolutePath();
+                Files.createDirectories(output.getParent());
+                Files.writeString(output, checks.toJSONString(com.alibaba.fastjson2.JSONWriter.Feature.PrettyFormat));
+                System.out.println("Offline benchmark: " + output + " passed=" + checks.getBooleanValue("passed"));
+                if (!checks.getBooleanValue("passed")) System.exit(3);
+                return;
+            } catch (IOException ex) { throw new java.io.UncheckedIOException(ex); }
+        }
         String classPath = cmd.getOptionValue("path");
         String graphType = cmd.getOptionValue("graphType");
         String classNameForAnalysis = cmd.getOptionValue("entryClass");
@@ -67,7 +79,34 @@ public class TestCaseDroidApplication {
         boolean dataflow = cmd.hasOption("dataflow");
         boolean scan = cmd.hasOption("scan");
         String reportOutput = cmd.getOptionValue("reportOutput");
+        Path sbom = cmd.hasOption("sbom") ? Path.of(cmd.getOptionValue("sbom")) : null;
+        Path jacoco = cmd.hasOption("jacoco") ? Path.of(cmd.getOptionValue("jacoco")) : null;
+        boolean requireHash = cmd.hasOption("requireJarHash");
+        if (requireHash && sbom == null) throw new IllegalArgumentException("--requireJarHash needs --sbom");
+        KnownSite site = null;
+        if (cmd.hasOption("siteLine") || cmd.hasOption("siteCondition")) {
+            if (!"cg".equalsIgnoreCase(reachabilityType))
+                throw new IllegalArgumentException("--siteLine and --siteCondition require --reachability cg");
+            site = new KnownSite(integerOption(cmd, "siteLine", -1), cmd.getOptionValue("siteCondition"));
+        }
 
+        if (sbom != null || jacoco != null) {
+            if (classPath == null || !"cg".equalsIgnoreCase(reachabilityType) || !cmd.hasOption("reachOutput")
+                    || sourceMethodSig == null || targetMethodSig == null || jacoco != null && site == null)
+                throw new IllegalArgumentException("Evidence requires --path JAR, --reachability cg, source, target, "
+                        + "--reachOutput and, for --jacoco, --siteLine and --siteCondition");
+            Path output = Path.of(cmd.getOptionValue("reachOutput"));
+            for (Path input : new Path[]{Path.of(classPath), sbom, jacoco}) {
+                if (input != null && Files.exists(output)) {
+                    try {
+                        if (Files.isSameFile(input, output)) throw new IllegalArgumentException("Output would overwrite an input");
+                    } catch (IOException ex) { throw new java.io.UncheckedIOException(ex); }
+                }
+            }
+        }
+        if (reachabilityType == null && (cmd.hasOption("agent") || cmd.hasOption("reachOutput"))) {
+            throw new IllegalArgumentException("--agent and --reachOutput require --reachability");
+        }
         if (classPath == null) {
             System.out.println("Error: The path is not specified.");
             formatter.printHelp("usage: TestCaseDroid", options, true);
@@ -100,13 +139,6 @@ public class TestCaseDroidApplication {
             } else if ("unknown".equalsIgnoreCase(reachabilityType)
                     || "unknown-source".equalsIgnoreCase(reachabilityType)) {
                 classNameForAnalysis = null;
-            } else if (targetMethodSig != null && !targetMethodSig.trim().isEmpty()
-                    && "bicfg".equalsIgnoreCase(reachabilityType)) {
-                try {
-                    classNameForAnalysis = DataFlowAnalyzer.extractClassFromSignature(targetMethodSig);
-                } catch (IllegalArgumentException ignored) {
-                    // Handled below.
-                }
             }
         }
 
@@ -213,81 +245,63 @@ public class TestCaseDroidApplication {
         }
 
         if (reachabilityType != null) {
-            if (unknownSourceReachability) {
-                if (targetMethodSig == null) {
-                    System.out.println("Error: --targetMethodSig is required for unknown-source reachability.");
-                    formatter.printHelp("usage: TestCaseDroid", options, true);
-                    return;
+            UnifiedReachabilityAnalyzer.Mode mode = unknownSourceReachability
+                    ? UnifiedReachabilityAnalyzer.Mode.UNKNOWN_SOURCE
+                    : UnifiedReachabilityAnalyzer.Mode.parse(reachabilityType);
+            boolean statementMode = mode == UnifiedReachabilityAnalyzer.Mode.CFG
+                    || mode == UnifiedReachabilityAnalyzer.Mode.ICFG;
+            String originalHash = null;
+            if (sbom != null || jacoco != null) {
+                try { originalHash = ReviewEvidence.fingerprint(Path.of(classPath)); }
+                catch (IOException ex) { throw new java.io.UncheckedIOException(ex); }
+            }
+            UnifiedReachabilityAnalyzer.ReachabilityResult result = UnifiedReachabilityAnalyzer.analyze(
+                    mode, unknownSourceReachability ? cmd.getOptionValue("entryClass") : classNameForAnalysis,
+                    sourceMethodSig, targetMethodSig, classPath, callGraphAlgorithm,
+                    integerOption(cmd, "maxDepth", statementMode ? 10000 : 100),
+                    integerOption(cmd, "maxPaths", 100), cmd.hasOption("includeLibraries"),
+                    cmd.hasOption("includeConstructors"), true, site);
+            if (site != null) System.out.println("Known site L" + site.getLine() + " " + site.getCondition()
+                    + ": " + KnownSite.summarize(result));
+            System.out.println(result.getStatus() + "  limits=" + result.getLimits()
+                    + "  target=" + result.getTargetMethodSignature());
+            System.out.println("Found " + result.getPaths().size() + " paths");
+            for (UnifiedReachabilityAnalyzer.WitnessPath path : result.getPaths()) {
+                System.out.println("Path " + path.getIndex() + ":");
+                System.out.println(String.join(" -> ", path.getMethodSignatures()));
+                if (site != null) System.out.println("Site: " + path.getSiteCheck().getStatus()
+                        + " (" + path.getSiteCheck().getReason() + ")");
+                if (!path.getArgumentOrigins().isEmpty()) {
+                    System.out.println("Argument origins: " + path.getArgumentOrigins());
                 }
-                UnifiedReachabilityAnalyzer.ReachabilityResult res =
-                        UnifiedReachabilityAnalyzer.analyze(
-                                UnifiedReachabilityAnalyzer.Mode.UNKNOWN_SOURCE,
-                                classNameForAnalysis,
-                                null,
-                                targetMethodSig,
-                                classPath,
-                                callGraphAlgorithm,
-                                integerOption(cmd, "maxDepth", 100),
-                                100);
-                if (!res.isReachable()) {
-                    System.out.println("No application entry method can reach " + res.getTargetMethodSignature());
-                } else {
-                    System.out.println("Found " + res.getPaths().size()
-                            + " caller paths reaching " + res.getTargetMethodSignature() + ":");
-                    for (UnifiedReachabilityAnalyzer.WitnessPath wp : res.getPaths()) {
-                        System.out.println("Path " + wp.getIndex() + ":");
-                        System.out.println(String.join(" -> ", wp.getMethodSignatures()));
-                    }
-                }
-            } else if (sourceMethodSig == null || targetMethodSig == null) {
-                System.out.println("Error: The source method or target method is not specified.");
-                formatter.printHelp("usage: TestCaseDroid", options, true);
-            } else {
-                if (sourceMethodSig.contains("#")) {
-                    sourceMethodSig = SignatureSearch.getMethodSignatureByIDEARef(sourceMethodSig, classPath);
-                    if (sourceMethodSig == null) {
-                        System.out.println("Error: The source method is not found.");
-                        formatter.printHelp("usage: TestCaseDroid", options, true);
+            }
+            try {
+                if (cmd.hasOption("reachOutput")) {
+                    Path output = Paths.get(cmd.getOptionValue("reachOutput")).toAbsolutePath();
+                    Files.createDirectories(output.getParent());
+                    ReviewEvidence review = originalHash == null ? null :
+                            ReviewEvidence.collect(Path.of(classPath), originalHash, sbom, jacoco, result);
+                    Files.writeString(output, ReachabilityReport.json(result, review));
+                    System.out.println("Evidence: " + output);
+                    if (sbom != null) System.out.println("SBOM: " + review.getComponent().get("status"));
+                    if (jacoco != null) System.out.println("JaCoCo: " + review.getCoverage().get("status"));
+                    if (requireHash && !review.hashMatched()) {
+                        System.err.println("Policy failed: expected one matching SHA-256 in the SBOM");
+                        System.exit(2);
                         return;
                     }
                 }
-                if (targetMethodSig.contains("#")) {
-                    targetMethodSig = SignatureSearch.getMethodSignatureByIDEARef(targetMethodSig, classPath);
-                    if (targetMethodSig == null) {
-                        System.out.println("Error: The target method is not found.");
-                        formatter.printHelp("usage: TestCaseDroid", options, true);
-                        return;
-                    }
+                if (cmd.hasOption("agent")) {
+                    int index = integerOption(cmd, "agentPath", result.isReachable() ? 1 : 0);
+                    String evidence = ReachabilityReport.agentInput(result, index);
+                    String model = cmd.getOptionValue("agentModel", System.getenv("MSWEA_MODEL_NAME"));
+                    System.out.println(MiniSweAgent.review(model, evidence, true));
                 }
-
-                MethodContext sourceMethodContext = new MethodContext(sourceMethodSig);
-                MethodContext targetMethodContext = new MethodContext(targetMethodSig);
-                switch (reachabilityType) {
-                    case "cg":
-                        ReachabilityCG reachabilityCG = new ReachabilityCG(classNameForAnalysis, sourceMethodContext,
-                                targetMethodContext, classPath, callGraphAlgorithm);
-                        reachabilityCG.runAnalysis();
-                        break;
-                    case "icfg":
-                        ReachabilityICFG reachabilityICFG = new ReachabilityICFG(
-                                classNameForAnalysis, classPath, callGraphAlgorithm);
-                        reachabilityICFG.runAnalysis(sourceMethodContext, targetMethodContext);
-                        break;
-                    case "cfg":
-                        ReachabilityCFG reachabilityCFG = new ReachabilityCFG(classNameForAnalysis, sourceMethodContext,
-                                targetMethodContext, classPath);
-                        reachabilityCFG.runAnalysisUsingMarkNode();
-                        break;
-                    case "bicfg":
-                        BackwardReachabilityICFG backwardReachabilityICFG = new BackwardReachabilityICFG(
-                                classNameForAnalysis, classPath, callGraphAlgorithm);
-                        backwardReachabilityICFG.runAnalysis(sourceMethodContext, targetMethodContext);
-                        break;
-                    default:
-                        System.out.println("Error: Invalid reachability analysis type. Use 'cg', 'cfg', 'icfg', 'bicfg', or 'unknown'.");
-                        formatter.printHelp("usage: TestCaseDroid", options, true);
-                        break;
-                }
+            } catch (InterruptedException ex) {
+                Thread.currentThread().interrupt();
+                throw new IllegalStateException("Agent interrupted", ex);
+            } catch (IOException ex) {
+                throw new java.io.UncheckedIOException(ex);
             }
         }
 
@@ -354,6 +368,10 @@ public class TestCaseDroidApplication {
     private static Options getOptions() {
         Options options = new Options();
         options.addOption(new Option("h", "help", false, "display help"));
+        options.addOption(new Option(null, "benchmark", true, "run offline self-checks and write JSON (no project or model required)"));
+        options.addOption(new Option(null, "sbom", true, "local CycloneDX JSON for one JAR (CG + reachOutput)"));
+        options.addOption(new Option(null, "jacoco", true, "JaCoCo XML for a known-site CG query"));
+        options.addOption(new Option(null, "requireJarHash", false, "exit 2 unless SBOM uniquely matches JAR SHA-256"));
         options.addOption(new Option("p", "path", true,
                 "select jar path or class file path, e.g., -p target/classes"));
         options.addOption(new Option("ec", "entryClass", true,
@@ -382,6 +400,13 @@ public class TestCaseDroidApplication {
                 "graph granularity: package, class, method, or call-site"));
         options.addOption(new Option(null, "maxDepth", true,
                 "maximum call depth for visualization/report extraction (default: 12)"));
+        options.addOption(new Option(null, "maxPaths", true, "witness path limit (default 100)"));
+        options.addOption(new Option(null, "reachOutput", true, "write reachability evidence JSON to file"));
+        options.addOption(new Option(null, "siteLine", true, "known source line in the target method (CG)"));
+        options.addOption(new Option(null, "siteCondition", true, "known operand condition: NULL or ZERO (CG)"));
+        options.addOption(new Option(null, "agent", false, "send one path to mini-swe-agent for review"));
+        options.addOption(new Option(null, "agentModel", true, "LiteLLM provider/model (or MSWEA_MODEL_NAME)"));
+        options.addOption(new Option(null, "agentPath", true, "1-based witness index to share (default 1)"));
         options.addOption(new Option(null, "maxNodes", true,
                 "maximum extracted method nodes (default: 2000)"));
         options.addOption(new Option(null, "includeLibraries", false,

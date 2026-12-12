@@ -4,6 +4,8 @@ import TestCaseDroid.analysis.report.CallGraphSnapshot;
 
 import javax.swing.JFrame;
 import java.awt.Dimension;
+import java.awt.GraphicsEnvironment;
+import java.awt.Rectangle;
 
 /**
  * Main desktop window hosting the {@link StaticAnalysisWorkbenchPanel}.
@@ -17,11 +19,18 @@ final class CallGraphLaunchFrame extends JFrame {
     CallGraphLaunchFrame(String initialClassPath, CallGraphSnapshot initialSnapshot) {
         super(titleForCurrentLang());
         setDefaultCloseOperation(JFrame.DISPOSE_ON_CLOSE);
-        setMinimumSize(new Dimension(1120, 720));
-        setSize(1520, 920);
+        Rectangle screen = GraphicsEnvironment.getLocalGraphicsEnvironment().getMaximumWindowBounds();
+        setMinimumSize(new Dimension(Math.min(1024, screen.width), Math.min(650, screen.height)));
+        setSize(Math.min(1520, screen.width), Math.min(920, screen.height));
         setLocationByPlatform(true);
         setContentPane(new StaticAnalysisWorkbenchPanel(initialClassPath, initialSnapshot));
-        I18n.addListener(() -> setTitle(titleForCurrentLang()));
+        Runnable languageListener = () -> setTitle(titleForCurrentLang());
+        I18n.addListener(languageListener);
+        addWindowListener(new java.awt.event.WindowAdapter() {
+            @Override public void windowClosed(java.awt.event.WindowEvent e) {
+                I18n.removeListener(languageListener);
+            }
+        });
     }
 
     private static String titleForCurrentLang() {

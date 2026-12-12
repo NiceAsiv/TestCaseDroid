@@ -40,6 +40,18 @@
         </repository>
     </repositories>
     <build>
+        <resources>
+            <resource><directory>src/main/resources</directory></resource>
+            <resource>
+                <directory>benchmarks</directory>
+                <targetPath>benchmarks</targetPath>
+                <includes>
+                    <include>juliet/results.csv</include>
+                    <include>juliet/evidence.jsonl</include>
+                    <include>cve-2021-29425/evidence.json</include>
+                </includes>
+            </resource>
+        </resources>
         <plugins>
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>

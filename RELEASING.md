@@ -6,13 +6,13 @@ embedded).
 
 ## Automated release
 
-1. Update the project version in `pom.xml`.
+1. Update the numeric x.y.z version in `pom.xml`, `desktop/package.json` and `desktop/package-lock.json`.
 2. Merge the change into the commit that should be released.
 3. Create and push a matching annotated tag:
 
    ```bash
-   git tag -a v1.4.0 -m "TestCaseDroid 1.4.0"
-   git push origin v1.4.0
+   git tag -a v1.5.0 -m "TestCaseDroid 1.5.0"
+   git push origin v1.5.0
    ```
 
 The `Release` workflow checks that tag `vX.Y.Z` matches the Maven version,
@@ -22,6 +22,21 @@ signed GitHub artifact attestation, then creates the GitHub Release.
 
 An existing tag can be republished from **Actions → Release → Run workflow**.
 The manual input must name a tag that already exists.
+
+## Windows installer acceptance
+
+CI on main and tagged releases call the same [desktop workflow](.github/workflows/desktop.yml).
+The Windows job builds a standalone ZIP and a per-machine, x64 WiX MSI from one staging tree.
+On a disposable GitHub-hosted runner it installs a test-only 0.0.1 MSI with the same payload,
+upgrades to the candidate, checks registration and shortcut, starts the installed executable
+with system Java removed from its PATH, and uninstalls. This is an installer regression test,
+not a historical user-data migration test. Never publish the fixture or change the UpgradeCode
+for an ordinary upgrade. The release job checks the Windows checksums before assembling the
+full manifest. GitHub attestation is not Windows Authenticode signing.
+
+For branch builds, download the `desktop-full-windows` Actions artifact. It is not a release.
+CI also uploads per-platform Java self-check JSON. MSI and ZIP checksums differ between builds;
+compare with the manifest from the same build.
 
 ## Release assets
 
@@ -34,6 +49,8 @@ The manual input must name a tag that already exists.
 | `TestCaseDroid-X.Y.Z-dependencies.zip` | Shared by both thin JARs | Contains `lib/` |
 | `TestCaseDroid-X.Y.Z-cli-portable.*` | CLI launcher scripts | Embedded in bundled JAR |
 | `TestCaseDroid-X.Y.Z-gui-portable.*` | GUI launcher scripts | Embedded in bundled JAR |
+| `TestCaseDroid-X.Y.Z-desktop-full-win-x64.msi` | Start menu | Electron + Java 21 runtime + engine |
+| `TestCaseDroid-X.Y.Z-desktop-full-win-x64.zip` | TestCaseDroid.exe | Same payload without installation |
 | `SHA256SUMS.txt` | Verification | All release binaries |
 
 For the smallest download with no dependency management, choose `cli-all.jar`

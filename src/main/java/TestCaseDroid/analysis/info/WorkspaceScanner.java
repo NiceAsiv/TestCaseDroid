@@ -124,6 +124,13 @@ public final class WorkspaceScanner {
                         "<" + ex + ": void diamondSink()>",
                         "CHA"),
                 new PresetCase(
+                        "Argument origins",
+                        "Compare a forwarded entry argument and a constant at the same sink",
+                        "TestCaseDroid.test.callgraph.StaticAnalysisFixtures",
+                        "<TestCaseDroid.test.callgraph.StaticAnalysisFixtures: void httpControllerEntry(java.lang.String)>",
+                        "<TestCaseDroid.test.callgraph.StaticAnalysisFixtures: void dangerSqlSink(java.lang.String)>",
+                        "CHA"),
+                new PresetCase(
                         "Interface Dispatch (CHA vs Spark)",
                         "Compare conservative CHA against precise Spark/RTA/VTA on polymorphic dispatch",
                         "TestCaseDroid.test.callgraph.StaticAnalysisFixtures",
@@ -149,7 +156,7 @@ public final class WorkspaceScanner {
                         "Object-oriented multi-class service call chain across LibraryApplication -> LibraryService -> Library",
                         "TestCaseDroid.test.MultilevelCall.LibraryApplication",
                         "<TestCaseDroid.test.MultilevelCall.LibraryApplication: void main(java.lang.String[])>",
-                        "<TestCaseDroid.test.MultilevelCall.Library: boolean findBookByTitle(java.lang.String)>",
+                        "<TestCaseDroid.test.MultilevelCall.Library: java.util.List searchByTitle(java.lang.String)>",
                         "Spark")));
     }
 

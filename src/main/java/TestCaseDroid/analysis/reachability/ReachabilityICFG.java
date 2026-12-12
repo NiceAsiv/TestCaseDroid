@@ -5,6 +5,7 @@ import lombok.Setter;
 import soot.Scene;
 import soot.SootMethod;
 import soot.Unit;
+import soot.jimple.Stmt;
 import soot.jimple.toolkits.ide.icfg.JimpleBasedInterproceduralCFG;
 
 import java.util.ArrayDeque;
@@ -26,6 +27,7 @@ import java.util.Set;
  * produced by flattening complete method bodies into one worklist.</p>
  */
 public class ReachabilityICFG {
+    final SearchBudget budget = new SearchBudget();
     private final JimpleBasedInterproceduralCFG icfg;
     @Setter
     private int maxDepth = 10_000;
@@ -41,27 +43,33 @@ public class ReachabilityICFG {
     }
 
     public ReachabilityICFG(String targetClass, String classPath, String callGraphAlgorithm) {
+        this(targetClass, classPath, callGraphAlgorithm, null);
+    }
+
+    ReachabilityICFG(String targetClass, String classPath, String callGraphAlgorithm, String source) {
         SootConfig config = new SootConfig();
         config.setCallGraphAlgorithm(callGraphAlgorithm);
-        config.setupSoot(targetClass, true, classPath);
+        config.setupSoot(targetClass, true, classPath, Collections.singletonList(source));
         this.icfg = new JimpleBasedInterproceduralCFG();
     }
 
     /**
      * Returns witness paths from any start node of {@code source} to
-     * {@code target}. An empty list means unreachable.
+     * {@code target}. Check search limits before interpreting an empty result.
      */
     public List<Context> inDynamicExtent(SootMethod source, SootMethod target) {
         if (source == null || target == null) {
             throw new IllegalArgumentException("Source and target methods must not be null");
         }
         validateBounds();
+        budget.reset();
         List<Context> result = new ArrayList<>();
         for (Unit start : icfg.getStartPointsOf(source)) {
-            result.addAll(reachable(new Context(start), target));
-            if (result.size() >= maxPaths) {
+            if (result.size() == maxPaths) {
+                budget.pathsLimited();
                 break;
             }
+            search(start, target, result);
         }
         return result;
     }
@@ -72,11 +80,17 @@ public class ReachabilityICFG {
         }
         validateBounds();
 
-        SootMethod sourceMethod = icfg.getMethodOf(source.getReachedNode());
-        Deque<State> worklist = new ArrayDeque<>();
-        worklist.add(State.start(source.getReachedNode(), sourceMethod));
-        Set<StateKey> visited = new HashSet<>();
+        budget.reset();
         List<Context> paths = new ArrayList<>();
+        search(source.getReachedNode(), target, paths);
+        return paths;
+    }
+
+    private void search(Unit start, SootMethod target, List<Context> paths) {
+        SootMethod sourceMethod = icfg.getMethodOf(start);
+        Deque<State> worklist = new ArrayDeque<>();
+        worklist.add(State.start(start, sourceMethod));
+        Set<StateKey> visited = new HashSet<>();
 
         while (!worklist.isEmpty() && paths.size() < maxPaths) {
             State current = worklist.removeFirst();
@@ -89,22 +103,33 @@ public class ReachabilityICFG {
                 paths.add(current.toContext(reachedMethod));
                 continue;
             }
-            if (current.depth >= maxDepth) {
-                continue;
-            }
-
             if (icfg.isCallStmt(current.node)) {
+                if ((!target.hasActiveBody() || target.isJavaLibraryMethod())
+                        && (icfg.getCalleesOfCallAt(current.node).contains(target)
+                        || ((Stmt) current.node).getInvokeExpr().getMethodRef().getSignature().equals(target.getSignature()))) {
+                    if (!budget.enqueue(current.depth + 1, maxDepth)) continue;
+                    Context hit = current.toContext(target);
+                    hit.getMethodCallStack().add(target);
+                    paths.add(hit);
+                    continue;
+                }
                 enqueueCallTransitions(current, worklist);
-            } else if (icfg.isExitStmt(current.node) && !current.returnSites.isEmpty()) {
-                Unit returnSite = current.returnSites.get(current.returnSites.size() - 1);
-                worklist.addLast(current.returnTo(returnSite));
+            } else if (icfg.isExitStmt(current.node) && current.frame.caller != null) {
+                Unit returnSite = current.frame.returnSite;
+                if (returnSite != null && budget.enqueue(current.depth + 1, maxDepth)) {
+                    worklist.addLast(current.returnTo(returnSite));
+                }
             } else {
                 for (Unit successor : icfg.getSuccsOf(current.node)) {
-                    worklist.addLast(current.moveTo(successor));
+                    if (budget.enqueue(current.depth + 1, maxDepth)) {
+                        worklist.addLast(current.moveTo(successor));
+                    }
                 }
             }
         }
-        return paths;
+        if (!worklist.isEmpty()) {
+            budget.pathsLimited();
+        }
     }
 
     private void enqueueCallTransitions(State current, Deque<State> worklist) {
@@ -113,14 +138,14 @@ public class ReachabilityICFG {
         boolean enteredCallee = false;
 
         for (SootMethod callee : callees) {
-            if (!callee.isConcrete() || callee.isJavaLibraryMethod()) {
+            if (!callee.isConcrete() || !callee.hasActiveBody() || callee.isJavaLibraryMethod()) {
                 continue;
             }
             for (Unit startPoint : icfg.getStartPointsOf(callee)) {
-                if (returnSites.isEmpty()) {
-                    worklist.addLast(current.call(startPoint, callee, null));
-                } else {
-                    for (Unit returnSite : returnSites) {
+                Collection<Unit> continuations = returnSites.isEmpty()
+                        ? Collections.singletonList(null) : returnSites;
+                for (Unit returnSite : continuations) {
+                    if (budget.enqueue(current.depth + 1, maxDepth)) {
                         worklist.addLast(current.call(startPoint, callee, returnSite));
                     }
                 }
@@ -131,7 +156,9 @@ public class ReachabilityICFG {
         // External/phantom calls have no body. Continue at their return sites.
         if (!enteredCallee) {
             for (Unit returnSite : returnSites) {
-                worklist.addLast(current.moveTo(returnSite));
+                if (budget.enqueue(current.depth + 1, maxDepth)) {
+                    worklist.addLast(current.moveTo(returnSite));
+                }
             }
         }
     }
@@ -159,72 +186,90 @@ public class ReachabilityICFG {
         }
     }
 
-    private static final class State {
-        private final Unit node;
-        private final List<Unit> path;
-        private final List<SootMethod> methodPath;
-        private final List<Unit> returnSites;
-        private final int depth;
+    /** Immutable frames share their tails; recursion must not copy an entire stack per step. */
+    private static final class Frame {
+        final SootMethod method;
+        final Unit returnSite;
+        final Frame caller;
+        final int hash;
 
-        private State(Unit node, List<Unit> path, List<SootMethod> methodPath,
-                      List<Unit> returnSites, int depth) {
+        Frame(SootMethod method, Unit returnSite, Frame caller) {
+            this.method = method;
+            this.returnSite = returnSite;
+            this.caller = caller;
+            this.hash = Objects.hash(method, returnSite, caller);
+        }
+
+        @Override public int hashCode() {
+            return hash;
+        }
+
+        @Override public boolean equals(Object obj) {
+            if (!(obj instanceof Frame)) return false;
+            Frame left = this, right = (Frame) obj;
+            while (left != right) {
+                if (left == null || right == null || left.hash != right.hash
+                        || !left.method.equals(right.method) || !Objects.equals(left.returnSite, right.returnSite)) {
+                    return false;
+                }
+                left = left.caller;
+                right = right.caller;
+            }
+            return true;
+        }
+    }
+
+    private static final class State {
+        final Unit node;
+        final State previous;
+        final Frame frame;
+        final int depth;
+
+        private State(Unit node, State previous, Frame frame) {
             this.node = node;
-            this.path = path;
-            this.methodPath = methodPath;
-            this.returnSites = returnSites;
-            this.depth = depth;
+            this.previous = previous;
+            this.frame = frame;
+            this.depth = previous == null ? 0 : previous.depth + 1;
         }
 
         private static State start(Unit node, SootMethod method) {
-            return new State(node, Collections.singletonList(node),
-                    Collections.singletonList(method), Collections.<Unit>emptyList(), 0);
+            return new State(node, null, new Frame(method, null, null));
         }
 
         private State moveTo(Unit next) {
-            return new State(next, appended(path, next), methodPath, returnSites, depth + 1);
+            return new State(next, this, frame);
         }
 
         private State call(Unit calleeStart, SootMethod callee, Unit returnSite) {
-            List<Unit> newReturnSites = returnSites;
-            if (returnSite != null) {
-                newReturnSites = appended(returnSites, returnSite);
-            }
-            return new State(calleeStart, appended(path, calleeStart),
-                    appended(methodPath, callee), newReturnSites, depth + 1);
+            return new State(calleeStart, this, new Frame(callee, returnSite, frame));
         }
 
         private State returnTo(Unit returnSite) {
-            List<Unit> newReturnSites = new ArrayList<>(returnSites);
-            newReturnSites.remove(newReturnSites.size() - 1);
-            return new State(returnSite, appended(path, returnSite),
-                    methodPath, newReturnSites, depth + 1);
+            return new State(returnSite, this, frame.caller);
         }
 
         private StateKey key() {
-            return new StateKey(node, returnSites);
+            return new StateKey(node, frame);
         }
 
         private Context toContext(SootMethod reachedMethod) {
-            Context context = new Context(node, new LinkedList<>(path),
-                    new LinkedList<>(methodPath));
+            Deque<Unit> trace = new LinkedList<>();
+            Deque<SootMethod> methods = new LinkedList<>();
+            for (State step = this; step != null; step = step.previous) trace.addFirst(step.node);
+            for (Frame f = frame; f != null; f = f.caller) methods.addFirst(f.method);
+            Context context = new Context(node, trace, methods);
             context.setReachedMethod(reachedMethod);
             return context;
-        }
-
-        private static <T> List<T> appended(List<T> source, T value) {
-            List<T> result = new ArrayList<>(source);
-            result.add(value);
-            return result;
         }
     }
 
     private static final class StateKey {
         private final Unit node;
-        private final List<Unit> returnSites;
+        private final Frame frame;
 
-        private StateKey(Unit node, List<Unit> returnSites) {
+        private StateKey(Unit node, Frame frame) {
             this.node = node;
-            this.returnSites = new ArrayList<>(returnSites);
+            this.frame = frame;
         }
 
         @Override
@@ -234,12 +279,12 @@ public class ReachabilityICFG {
             }
             StateKey that = (StateKey) other;
             return Objects.equals(node, that.node)
-                    && Objects.equals(returnSites, that.returnSites);
+                    && Objects.equals(frame, that.frame);
         }
 
         @Override
         public int hashCode() {
-            return Objects.hash(node, returnSites);
+            return Objects.hash(node, frame);
         }
     }
 }

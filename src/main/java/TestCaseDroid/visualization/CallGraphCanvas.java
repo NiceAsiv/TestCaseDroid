@@ -54,14 +54,14 @@ public final class CallGraphCanvas extends JComponent {
         TOP_TO_BOTTOM
     }
 
-    private static final int CG_NODE_WIDTH = 240;
+    private static final int CG_NODE_WIDTH = 208;
     private static final int CFG_NODE_WIDTH = 304;
     private static final int NODE_HEIGHT = 68;
-    private static final int LR_COLUMN_GAP = 112;
+    private static final int LR_COLUMN_GAP = 72;
     private static final int LR_ROW_GAP = 34;
-    private static final int TB_ROW_GAP = 72;
-    private static final int TB_COL_GAP = 42;
-    private static final int MARGIN = 64;
+    private static final int TB_ROW_GAP = 54;
+    private static final int TB_COL_GAP = 24;
+    private static final int MARGIN = 42;
 
     private static final int MINIMAP_W = 192;
     private static final int MINIMAP_H = 124;
@@ -96,6 +96,7 @@ public final class CallGraphCanvas extends JComponent {
     }
 
     public void setGraphView(GraphView view) {
+        clearHighlightedPath();
         this.view = view;
         this.selectedNodeId = null;
         this.hoveredNodeId = null;
@@ -232,6 +233,26 @@ public final class CallGraphCanvas extends JComponent {
         repaint();
     }
 
+    private boolean matches(GraphView.Node node) {
+        return !searchText.isEmpty()
+                && (node.getLabel().toLowerCase(Locale.ROOT).contains(searchText)
+                || node.getId().toLowerCase(Locale.ROOT).contains(searchText)
+                || (node.getGroup() != null && node.getGroup().toLowerCase(Locale.ROOT).contains(searchText)));
+    }
+
+    public void selectNextMatch() {
+        if (view == null || searchText.isEmpty()) return;
+        List<GraphView.Node> nodes = view.getNodes();
+        int start = nodes.indexOf(view.findNode(selectedNodeId));
+        for (int offset = 1; offset <= nodes.size(); offset++) {
+            GraphView.Node node = nodes.get((start + offset) % nodes.size());
+            if (matches(node)) {
+                setSelectedNode(node.getId());
+                return;
+            }
+        }
+    }
+
     public void resetView() {
         zoom = 1.0;
         updatePreferredSize();
@@ -268,7 +289,8 @@ public final class CallGraphCanvas extends JComponent {
         double exportScale = Math.min(2.0,
                 Math.min(12000.0 / Math.max(1, logicalSize.width),
                         12000.0 / Math.max(1, logicalSize.height)));
-        exportScale = Math.max(0.5, exportScale);
+        exportScale = Math.min(exportScale, Math.sqrt(16_000_000.0 / logicalSize.width / logicalSize.height));
+        if (exportScale < 0.15) throw new IOException("Graph too large for PNG. Reduce the scope or export DOT.");
         int width = Math.max(1, (int) Math.ceil(logicalSize.width * exportScale));
         int height = Math.max(1, (int) Math.ceil(logicalSize.height * exportScale));
         BufferedImage image = new BufferedImage(width, height, BufferedImage.TYPE_INT_ARGB);
@@ -340,6 +362,7 @@ public final class CallGraphCanvas extends JComponent {
             int w = Math.max(logicalSize.width, (int) Math.ceil(getWidth() / zoom));
             int h = Math.max(logicalSize.height, (int) Math.ceil(getHeight() / zoom));
             paintDotGrid(g2, w, h, p);
+            g2.translate(offsetX() / zoom, offsetY() / zoom);
             paintGraph(g2);
         } finally {
             g2.dispose();
@@ -359,7 +382,8 @@ public final class CallGraphCanvas extends JComponent {
         JViewport vp = currentViewport();
         if (vp != null) {
             Rectangle vr = vp.getViewRect();
-            if (vr.width < 320 || vr.height < 220) {
+            if (vr.width < 400 || vr.height < 280
+                    || (logicalSize.width * zoom <= vr.width && logicalSize.height * zoom <= vr.height)) {
                 return null;
             }
             return new Rectangle(
@@ -472,8 +496,10 @@ public final class CallGraphCanvas extends JComponent {
     private void paintDotGrid(Graphics2D g2, int width, int height, WorkbenchTheme.Palette p) {
         g2.setColor(p.canvasGrid);
         int step = 26;
-        for (int x = step / 2; x < width; x += step) {
-            for (int y = step / 2; y < height; y += step) {
+        Rectangle clip = g2.getClipBounds();
+        if (clip == null) clip = new Rectangle(0, 0, width, height);
+        for (int x = step * (clip.x / step) + step / 2; x < clip.x + clip.width; x += step) {
+            for (int y = step * (clip.y / step) + step / 2; y < clip.y + clip.height; y += step) {
                 g2.fillRect(x, y, 2, 2);
             }
         }
@@ -489,12 +515,12 @@ public final class CallGraphCanvas extends JComponent {
             graphics.setColor(p.textSecondary);
             graphics.setFont(WorkbenchTheme.uiFont(Font.BOLD, 15f));
             graphics.drawString(
-                    I18n.t("当前视图暂无图节点。", "No graph nodes to display in the current view."),
+                    I18n.t("打开编译目录或 JAR", "Open compiled classes or a JAR"),
                     MARGIN, MARGIN + 10);
             graphics.setFont(WorkbenchTheme.uiFont(Font.PLAIN, 12.5f));
             graphics.setColor(p.textMuted);
             graphics.drawString(
-                    I18n.t("请在左侧工作区树中选择方法，或点击顶部的“开始分析 / 内置案例”。",
+                    I18n.t("拖入文件后，双击项目树中的方法构建关系图。",
                             "Select a method in the Workspace Explorer or pick a Preset above."),
                     MARGIN, MARGIN + 34);
             return;
@@ -531,11 +557,11 @@ public final class CallGraphCanvas extends JComponent {
         boolean onWitnessPath = isHighlightedEdge(edge);
         boolean touchesSelected = edge.getSource().equals(selectedNodeId)
                 || edge.getTarget().equals(selectedNodeId);
-        boolean dimmed = !highlightedPath.isEmpty() && !onWitnessPath && !touchesSelected;
+        boolean dimmed = !highlightedPath.isEmpty() && !onWitnessPath;
 
         Composite oldComp = graphics.getComposite();
         if (dimmed) {
-            graphics.setComposite(AlphaComposite.getInstance(AlphaComposite.SRC_OVER, 0.28f));
+            graphics.setComposite(AlphaComposite.getInstance(AlphaComposite.SRC_OVER, 0.52f));
         }
 
         Color edgeColor = resolveEdgeColor(edge, onWitnessPath, touchesSelected, p);
@@ -568,7 +594,13 @@ public final class CallGraphCanvas extends JComponent {
             int endX = target.x;
             int endY = target.y + target.height / 2;
 
-            if (endX >= startX + 16) {
+            if (endX - startX > LR_COLUMN_GAP && Math.abs(startY - endY) > NODE_HEIGHT) {
+                int tipY = endY + (startY < endY ? -target.height / 2 : target.height / 2);
+                int tipX = target.x + target.width / 2;
+                graphics.draw(new CubicCurve2D.Double(startX, startY, tipX, startY, tipX, startY, tipX, tipY));
+                paintArrowHead(graphics, tipX, tipY, tipX, startY);
+                labelAnchor = new Point((startX + tipX) / 2, startY);
+            } else if (endX >= startX + 16) {
                 double control = Math.max(46, (endX - startX) * 0.46);
                 CubicCurve2D curve = new CubicCurve2D.Double(
                         startX, startY,
@@ -595,7 +627,13 @@ public final class CallGraphCanvas extends JComponent {
             int endX = target.x + target.width / 2;
             int endY = target.y;
 
-            if (endY >= startY + 12) {
+            if (endY - startY > TB_ROW_GAP && Math.abs(startX - endX) > target.width / 2) {
+                int tipX = endX + (startX < endX ? -target.width / 2 : target.width / 2);
+                int tipY = target.y + target.height / 2;
+                graphics.draw(new CubicCurve2D.Double(startX, startY, startX, tipY, startX, tipY, tipX, tipY));
+                paintArrowHead(graphics, tipX, tipY, startX, tipY);
+                labelAnchor = new Point(startX, (startY + tipY) / 2);
+            } else if (endY >= startY + 12) {
                 double control = Math.max(32, (endY - startY) * 0.45);
                 CubicCurve2D curve = new CubicCurve2D.Double(
                         startX, startY,
@@ -714,14 +752,11 @@ public final class CallGraphCanvas extends JComponent {
         boolean onWitnessPath = stepNo != null;
         boolean dimmed = !highlightedPath.isEmpty() && !onWitnessPath && !selected;
 
-        boolean matchesSearch = !searchText.isEmpty()
-                && (node.getLabel().toLowerCase(Locale.ROOT).contains(searchText)
-                || node.getId().toLowerCase(Locale.ROOT).contains(searchText)
-                || (node.getGroup() != null && node.getGroup().toLowerCase(Locale.ROOT).contains(searchText)));
+        boolean matchesSearch = matches(node);
 
         Composite oldComp = graphics.getComposite();
         if (dimmed) {
-            graphics.setComposite(AlphaComposite.getInstance(AlphaComposite.SRC_OVER, 0.34f));
+            graphics.setComposite(AlphaComposite.getInstance(AlphaComposite.SRC_OVER, 0.62f));
         }
 
         Color stripeColor;
@@ -794,17 +829,22 @@ public final class CallGraphCanvas extends JComponent {
 
         int textMaxW = Math.max(60, badgeX - (bounds.x + 14) - 6);
         graphics.setColor(p.textPrimary);
-        graphics.setFont(WorkbenchTheme.uiFont(Font.BOLD, 12f));
+        graphics.setFont(WorkbenchTheme.uiFont(Font.BOLD, 14f));
         FontMetrics titleFm = graphics.getFontMetrics();
-        graphics.drawString(ellipsize(node.getLabel(), titleFm, textMaxW),
+        String title = node.getLabel();
+        if ("method".equals(kind)) {
+            int open = title.indexOf('(');
+            if (open >= 0) title = title.substring(title.lastIndexOf('.', open) + 1);
+        }
+        graphics.drawString(ellipsize(title, titleFm, textMaxW),
                 bounds.x + 13, bounds.y + 23);
 
-        graphics.setFont(WorkbenchTheme.uiFont(Font.PLAIN, 11f));
+        graphics.setFont(WorkbenchTheme.uiFont(Font.PLAIN, 12f));
         graphics.setColor(p.textSecondary);
-        String groupPrefix = (node.getGroup() != null && !node.getGroup().isEmpty())
-                ? node.getGroup() + "  •  " : "";
-        String meta = groupPrefix + "d=" + node.getDepth()
-                + "  in:" + node.getFanIn() + "  out:" + node.getFanOut();
+        String group = node.getGroup() == null ? "" : node.getGroup();
+        if ("method".equals(kind)) group = group.substring(group.lastIndexOf('.') + 1);
+        Object line = node.getDetails().get("sourceLine");
+        String meta = group + (line instanceof Number && ((Number) line).intValue() > 0 ? "   ·   L" + line : "");
         graphics.drawString(ellipsize(meta, graphics.getFontMetrics(), bounds.width - 24),
                 bounds.x + 13, bounds.y + 47);
 
@@ -851,6 +891,32 @@ public final class CallGraphCanvas extends JComponent {
         return CG_NODE_WIDTH;
     }
 
+    // Longest DAG levels keep a short route from putting a shared sink beside its own caller.
+    // Preserve the analyzer's depths for cyclic graphs and control-flow views.
+    private Map<String, Integer> displayLevels() {
+        if (!"method".equals(view.getNodes().get(0).getKind())) return Collections.emptyMap();
+        Map<String, List<String>> outgoing = new HashMap<>();
+        Map<String, Integer> degree = new HashMap<>();
+        Map<String, Integer> levels = new HashMap<>();
+        for (GraphView.Node n : view.getNodes()) levels.put(n.getId(), 0);
+        for (GraphView.Edge e : view.getEdges()) {
+            outgoing.computeIfAbsent(e.getSource(), k -> new ArrayList<>()).add(e.getTarget());
+            degree.merge(e.getTarget(), 1, Integer::sum);
+        }
+        java.util.Queue<String> roots = new java.util.ArrayDeque<>();
+        for (String id : levels.keySet()) if (!degree.containsKey(id)) roots.add(id);
+        int processed = 0;
+        while (!roots.isEmpty()) {
+            String id = roots.remove();
+            processed++;
+            for (String to : outgoing.getOrDefault(id, Collections.emptyList())) {
+                levels.merge(to, levels.get(id) + 1, Math::max);
+                if (degree.merge(to, -1, Integer::sum) == 0) roots.add(to);
+            }
+        }
+        return processed == levels.size() ? levels : Collections.emptyMap();
+    }
+
     private void rebuildLayout() {
         nodeBounds.clear();
         if (view == null || view.getNodes().isEmpty()) {
@@ -859,9 +925,10 @@ public final class CallGraphCanvas extends JComponent {
             return;
         }
 
+        Map<String, Integer> levels = displayLevels();
         Map<Integer, List<GraphView.Node>> layers = new TreeMap<>();
         for (GraphView.Node node : view.getNodes()) {
-            layers.computeIfAbsent(node.getDepth(), ignored -> new ArrayList<>()).add(node);
+            layers.computeIfAbsent(levels.getOrDefault(node.getId(), node.getDepth()), ignored -> new ArrayList<>()).add(node);
         }
 
         Map<String, List<String>> preds = new HashMap<>();
@@ -920,8 +987,8 @@ public final class CallGraphCanvas extends JComponent {
                 col++;
             }
             logicalSize = new Dimension(
-                    Math.max(900, MARGIN * 2 + col * nodeW + Math.max(0, col - 1) * LR_COLUMN_GAP),
-                    Math.max(640, MARGIN * 2 + totalHeightContent));
+                    MARGIN * 2 + col * nodeW + Math.max(0, col - 1) * LR_COLUMN_GAP,
+                    MARGIN * 2 + totalHeightContent);
         } else {
             int totalWidthContent = maxBreadthCount * nodeW + Math.max(0, maxBreadthCount - 1) * TB_COL_GAP;
             int row = 0;
@@ -937,8 +1004,8 @@ public final class CallGraphCanvas extends JComponent {
                 row++;
             }
             logicalSize = new Dimension(
-                    Math.max(900, MARGIN * 2 + totalWidthContent + 80),
-                    Math.max(640, MARGIN * 2 + row * NODE_HEIGHT + Math.max(0, row - 1) * TB_ROW_GAP));
+                    MARGIN * 2 + totalWidthContent,
+                    MARGIN * 2 + row * NODE_HEIGHT + Math.max(0, row - 1) * TB_ROW_GAP);
         }
         updatePreferredSize();
     }
@@ -953,9 +1020,17 @@ public final class CallGraphCanvas extends JComponent {
         }
     }
 
+    private int offsetX() {
+        return Math.max(0, (getWidth() - getPreferredSize().width) / 2);
+    }
+
+    private int offsetY() {
+        return Math.max(0, (getHeight() - getPreferredSize().height) / 2);
+    }
+
     private String nodeAt(Point point) {
-        int logicalX = (int) (point.x / zoom);
-        int logicalY = (int) (point.y / zoom);
+        int logicalX = (int) ((point.x - offsetX()) / zoom);
+        int logicalY = (int) ((point.y - offsetY()) / zoom);
         for (Map.Entry<String, Rectangle> entry : nodeBounds.entrySet()) {
             if (entry.getValue().contains(logicalX, logicalY)) {
                 return entry.getKey();
@@ -1102,8 +1177,8 @@ public final class CallGraphCanvas extends JComponent {
 
                 JViewport viewport = currentViewport();
                 Point mousePt = event.getPoint();
-                double logicalX = mousePt.x / oldZoom;
-                double logicalY = mousePt.y / oldZoom;
+                double logicalX = (mousePt.x - offsetX()) / oldZoom;
+                double logicalY = (mousePt.y - offsetY()) / oldZoom;
 
                 zoom = nextZoom;
                 updatePreferredSize();

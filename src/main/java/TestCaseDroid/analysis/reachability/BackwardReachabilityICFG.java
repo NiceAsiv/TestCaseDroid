@@ -24,6 +24,7 @@ import java.util.List;
  * unknown-source vulnerability/impact search ({@code any entry root -> target}).
  */
 public class BackwardReachabilityICFG {
+    final SearchBudget budget = new SearchBudget();
     private final CallGraph callGraph;
     @Setter
     private int maxDepth = 100;
@@ -102,6 +103,7 @@ public class BackwardReachabilityICFG {
 
     private List<Context> search(SootMethod target, SootMethod expectedSource, boolean collectRoots) {
         validateBounds();
+        budget.reset();
         Deque<BackwardPath> worklist = new ArrayDeque<>();
         worklist.add(new BackwardPath(target));
         List<Context> results = new ArrayList<>();
@@ -113,13 +115,9 @@ public class BackwardReachabilityICFG {
                 results.add(current.toContext());
                 continue;
             }
-            if (current.edgeCount() >= maxDepth) {
-                continue;
-            }
-
             List<Edge> incoming = incomingApplicationEdges(method);
             if (collectRoots) {
-                if (current.edgeCount() > 0 && (method.isMain() || incoming.isEmpty())) {
+                if (current.edgeCount() > 0 && (method.isMain() || incoming.stream().allMatch(edge -> edge.src().equals(method)))) {
                     results.add(current.toContext());
                     continue;
                 }
@@ -130,10 +128,13 @@ public class BackwardReachabilityICFG {
             }
             for (Edge edge : incoming) {
                 SootMethod caller = edge.src();
-                if (!current.contains(caller)) {
+                if (!current.contains(caller) && budget.enqueue(current.edgeCount() + 1, maxDepth)) {
                     worklist.addLast(current.append(caller, edge.srcUnit()));
                 }
             }
+        }
+        if (!worklist.isEmpty()) {
+            budget.pathsLimited();
         }
         return results;
     }
@@ -150,8 +151,8 @@ public class BackwardReachabilityICFG {
                 result.add(edge);
             }
         }
-        result.sort((left, right) -> left.src().getSignature()
-                .compareTo(right.src().getSignature()));
+        result.sort(java.util.Comparator.comparing((Edge e) -> e.src().getSignature())
+                .thenComparingInt(e -> e.srcUnit() == null ? -1 : e.srcUnit().getJavaSourceStartLineNumber()));
         return result;
     }
 
@@ -240,9 +241,7 @@ public class BackwardReachabilityICFG {
             List<SootMethod> newMethods = new ArrayList<>(methods);
             newMethods.add(caller);
             List<Unit> newCallSites = new ArrayList<>(callSites);
-            if (callSite != null) {
-                newCallSites.add(callSite);
-            }
+            newCallSites.add(callSite);
             return new BackwardPath(newMethods, newCallSites);
         }
 

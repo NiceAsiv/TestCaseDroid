@@ -25,6 +25,7 @@ import static TestCaseDroid.utils.DotGraphWrapper.contextToDotGraph;
  * Finds invocation sites reachable inside one method's control-flow graph.
  */
 public class ReachabilityCFG {
+    final SearchBudget budget = new SearchBudget();
     private final MethodContext sourceMethodContext;
     private final MethodContext targetMethodContext;
     private final CompleteUnitGraph cfg;
@@ -69,12 +70,14 @@ public class ReachabilityCFG {
 
     public List<Context> inDynamicExtent(SootMethod targetInvokeMethod) {
         validateBounds();
+        budget.reset();
         List<Context> paths = new ArrayList<>();
         for (Unit start : cfg.getHeads()) {
-            paths.addAll(reachable(start, targetInvokeMethod));
-            if (paths.size() >= maxPaths) {
+            if (paths.size() == maxPaths) {
+                budget.pathsLimited();
                 break;
             }
+            search(start, targetInvokeMethod, paths);
         }
         return paths;
     }
@@ -88,9 +91,15 @@ public class ReachabilityCFG {
             throw new IllegalArgumentException("Source unit and target method must not be null");
         }
         validateBounds();
+        budget.reset();
+        List<Context> paths = new ArrayList<>();
+        search(source, targetInvokeMethod, paths);
+        return paths;
+    }
+
+    private void search(Unit source, SootMethod targetInvokeMethod, List<Context> paths) {
         Deque<UnitPath> worklist = new ArrayDeque<>();
         worklist.add(new UnitPath(source));
-        List<Context> paths = new ArrayList<>();
 
         while (!worklist.isEmpty() && paths.size() < maxPaths) {
             UnitPath current = worklist.removeFirst();
@@ -101,16 +110,15 @@ public class ReachabilityCFG {
                 paths.add(context);
                 continue;
             }
-            if (current.edgeCount() >= maxDepth) {
-                continue;
-            }
             for (Unit successor : cfg.getSuccsOf(unit)) {
-                if (!current.contains(successor)) {
+                if (!current.contains(successor) && budget.enqueue(current.edgeCount() + 1, maxDepth)) {
                     worklist.addLast(current.append(successor));
                 }
             }
         }
-        return paths;
+        if (!worklist.isEmpty()) {
+            budget.pathsLimited();
+        }
     }
 
     public void runAnalysisUsingMarkNode() {
@@ -125,9 +133,13 @@ public class ReachabilityCFG {
     /** Builds one DOT graph per real witness path. */
     public List<DotGraphWrapper> markNodeForReachable() {
         SootMethod target = Scene.v().getMethod(targetMethodContext.getMethodSignature());
+        return markPaths(inDynamicExtent(target));
+    }
+
+    List<DotGraphWrapper> markPaths(List<Context> paths) {
         List<DotGraphWrapper> result = new ArrayList<>();
         int pathIndex = 0;
-        for (Context context : inDynamicExtent(target)) {
+        for (Context context : paths) {
             DotGraphWrapper graph = new DotGraphWrapper(
                     targetMethodContext.getMethodName() + "_path_" + (++pathIndex));
             Map<Unit, String> ids = new IdentityHashMap<>();

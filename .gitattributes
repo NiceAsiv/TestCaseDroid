@@ -6,3 +6,7 @@ scripts/testcasedroid-gui text eol=lf
 *.yml text eol=lf
 *.yaml text eol=lf
 *.bat text eol=crlf
+
+# Preserve vendor font and accompanying license byte-for-byte, including CRLF.
+src/main/resources/fonts/* -text
+src/main/resources/fonts/*.txt -whitespace

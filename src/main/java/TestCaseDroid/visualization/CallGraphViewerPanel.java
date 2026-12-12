@@ -116,7 +116,7 @@ public final class CallGraphViewerPanel extends JPanel {
         title.setForeground(p.textPrimary);
         JLabel entry = new JLabel(snapshot.getMetadata().getAlgorithm() + "  •  "
                 + snapshot.getMetadata().getEntryMethod());
-        entry.setFont(WorkbenchTheme.monoFont(Font.PLAIN, 11.5f));
+        entry.setFont(WorkbenchTheme.codeFont(Font.PLAIN, 11.5f));
         entry.setForeground(p.textSecondary);
         titles.add(title);
         titles.add(Box.createVerticalStrut(2));
@@ -570,7 +570,7 @@ public final class CallGraphViewerPanel extends JPanel {
         area.setEditable(false);
         area.setLineWrap(true);
         area.setWrapStyleWord(true);
-        area.setFont(WorkbenchTheme.monoFont(Font.PLAIN, 12f));
+        area.setFont(WorkbenchTheme.codeFont(Font.PLAIN, 12f));
         area.setBorder(BorderFactory.createEmptyBorder(10, 10, 10, 10));
         return area;
     }

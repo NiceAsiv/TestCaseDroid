@@ -1,0 +1,66 @@
+name: Windows installer
+
+on:
+  workflow_call:
+    inputs:
+      ref:
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  desktop:
+    name: Desktop Full / Windows x64
+    runs-on: windows-latest
+    timeout-minutes: 35
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+      - name: Package the Java engine
+        run: mvn --batch-mode --no-transfer-progress package -DskipTests
+      - name: Install desktop dependencies
+        working-directory: desktop
+        run: npm ci
+      - name: Package, test and archive the standalone executable
+        working-directory: desktop
+        shell: bash
+        run: |
+          javac -g -proc:none --release 11 -d ../target/review-classes ../benchmarks/review/RatioDemo.java
+          jar cf ../target/ratio-demo.jar -C ../target/review-classes . -C ../benchmarks/review META-INF
+          npm run pack
+          TCD_REVIEW_JAR=../target/ratio-demo.jar npm run smoke
+          npm run archive
+          npm run msi
+          node checksums.cjs
+          node msi.cjs --upgrade-fixture
+      - name: Install, upgrade, launch and uninstall
+        working-directory: desktop
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        shell: pwsh
+        run: ./verify-install.ps1
+      - uses: actions/upload-artifact@v7
+        with:
+          name: desktop-full-windows
+          path: |
+            target/TestCaseDroid-*-desktop-full-win-x64.zip
+            target/TestCaseDroid-*-desktop-full-win-x64.msi
+            target/SHA256SUMS.txt
+          compression-level: 0
+          if-no-files-found: error

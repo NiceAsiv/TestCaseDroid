@@ -25,7 +25,15 @@ env:
   RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
 
 jobs:
+  desktop:
+    uses: ./.github/workflows/desktop.yml
+    permissions:
+      contents: read
+    with:
+      ref: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+
   release:
+    needs: desktop
     name: Build and publish ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
     runs-on: ubuntu-latest
 
@@ -84,11 +92,19 @@ jobs:
           test -s smoke-report/callgraph-standard-method.md
           test -s smoke-report/callgraph-detailed-call-site.json
 
+      - uses: actions/download-artifact@v8
+        with:
+          name: desktop-full-windows
+          path: dist
+
       - name: Assemble release archives
         shell: bash
         run: |
           VERSION="${{ steps.version.outputs.version }}"
           CLI_ROOT="release-stage/TestCaseDroid-$VERSION-cli"
+          test -s "dist/TestCaseDroid-$VERSION-desktop-full-win-x64.zip"
+          test -s "dist/TestCaseDroid-$VERSION-desktop-full-win-x64.msi"
+          (cd dist && sha256sum -c SHA256SUMS.txt)
           GUI_ROOT="release-stage/TestCaseDroid-$VERSION-gui"
           mkdir -p "$CLI_ROOT/bin" "$CLI_ROOT/lib" \
             "$GUI_ROOT/bin" "$GUI_ROOT/lib" dist
@@ -134,7 +150,7 @@ jobs:
           )
           (
             cd dist
-            sha256sum *.jar *.zip *.tar.gz > SHA256SUMS.txt
+            sha256sum *.msi *.jar *.zip *.tar.gz > SHA256SUMS.txt
           )
 
       - name: Attest release artifacts

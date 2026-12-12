@@ -33,6 +33,24 @@ class ReachabilityICFGTest {
     }
 
     @Test
+    void returnsRemoveCompletedCalleesButKeepTheirStatements() {
+        var paths = analysis.inDynamicExtent(method("diamondEntry"), method("right"));
+        assertFalse(paths.isEmpty());
+        for (var path : paths) {
+            org.junit.jupiter.api.Assertions.assertEquals(List.of(method("diamondEntry"), method("right")),
+                    List.copyOf(path.getMethodCallStack()));
+            assertTrue(path.getCallStack().stream().anyMatch(u -> u.toString().contains("left()")));
+        }
+    }
+
+    @Test
+    void deepRecursiveSearchStopsWithAnExplicitLimit() {
+        analysis.setMaxDepth(10_000);
+        assertTrue(analysis.inDynamicExtent(method("recursiveEntry"), method("unreachableSink")).isEmpty());
+        assertFalse(analysis.budget.limits().isEmpty());
+    }
+
+    @Test
     void returnsEmptyListForUnreachableTarget() {
         assertTrue(analysis.inDynamicExtent(
                 method("diamondEntry"), method("unreachableSink")).isEmpty());

@@ -14,6 +14,29 @@ import java.util.Set;
  * Converts a method snapshot into a graph at a selected structural level.
  */
 public final class GraphViewBuilder {
+    /** A projection of one witness, independent of filters or an unrelated open graph. */
+    public static GraphView witness(List<String> chain) {
+        List<GraphView.Node> nodes = new ArrayList<>();
+        List<GraphView.Edge> edges = new ArrayList<>();
+        Set<String> seen = new HashSet<>();
+        for (int i = 0; i < chain.size(); i++) {
+            String id = chain.get(i);
+            if (seen.add(id)) {
+                TestCaseDroid.analysis.reachability.MethodContext method =
+                        new TestCaseDroid.analysis.reachability.MethodContext(id);
+                nodes.add(new GraphView.Node(id, method.getMethodName() + "()",
+                        "method", method.getClassName(), i, false, false, false, false,
+                        Map.of("method", method.getMethodName(), "step", i + 1)));
+            }
+            if (i > 0) {
+                edges.add(new GraphView.Edge("step" + i, chain.get(i - 1), id, "witness",
+                        "step " + i, 1, -1, ""));
+            }
+        }
+        finish(nodes, edges, true);
+        return new GraphView(CallGraphGranularity.METHOD, nodes, edges);
+    }
+
     private GraphViewBuilder() {
     }
 

@@ -7,13 +7,14 @@ import lombok.Getter;
 import soot.Scene;
 import soot.SootMethod;
 import soot.Unit;
+import soot.jimple.toolkits.callgraph.Edge;
 
 import java.util.ArrayList;
 import java.util.Collections;
-import java.util.LinkedHashSet;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Locale;
-import java.util.Set;
+import java.util.stream.Collectors;
 
 /**
  * Unified reachability engine across CG, Intra-procedural CFG, Context-Sensitive
@@ -81,9 +82,29 @@ public final class UnifiedReachabilityAnalyzer {
                                              String callGraphAlgorithm,
                                              int maxDepth,
                                              int maxPaths) {
+        return analyze(mode, entryClass, rawSourceMethod, rawTargetMethod, classesPath, callGraphAlgorithm,
+                maxDepth, maxPaths, false, false, false);
+    }
+
+    public static ReachabilityResult analyze(Mode mode, String entryClass, String rawSourceMethod,
+                                             String rawTargetMethod, String classesPath, String callGraphAlgorithm,
+                                             int maxDepth, int maxPaths, boolean libraries, boolean constructors,
+                                             boolean renderDot) {
+        return analyze(mode, entryClass, rawSourceMethod, rawTargetMethod, classesPath, callGraphAlgorithm,
+                maxDepth, maxPaths, libraries, constructors, renderDot, null);
+    }
+
+    public static ReachabilityResult analyze(Mode mode, String entryClass, String rawSourceMethod,
+                                             String rawTargetMethod, String classesPath, String callGraphAlgorithm,
+                                             int maxDepth, int maxPaths, boolean libraries, boolean constructors,
+                                             boolean renderDot, KnownSite site) {
+        if (site != null && mode != Mode.CG) throw new IllegalArgumentException("Known-site checks require CG");
         long startNanos = System.nanoTime();
         if (mode == null) {
             throw new IllegalArgumentException("Reachability mode must not be null");
+        }
+        if (maxDepth < 0 || maxPaths < 1) {
+            throw new IllegalArgumentException("maxDepth must be >= 0 and maxPaths >= 1");
         }
         String resolvedTarget = resolveMethodSignature(rawTargetMethod, classesPath);
         if (resolvedTarget == null || resolvedTarget.isEmpty()) {
@@ -105,35 +126,26 @@ public final class UnifiedReachabilityAnalyzer {
         }
 
         List<WitnessPath> witnessPaths = new ArrayList<>();
+        SearchBudget budget;
+        ArgumentEvidence evidence = new ArgumentEvidence();
         switch (mode) {
             case CG: {
-                SootConfig config = new SootConfig();
-                config.setCallGraphAlgorithm(callGraphAlgorithm);
-                config.setupSoot(effectiveClass, true, classesPath,
-                        Collections.singletonList(resolvedSource));
-                ensureMethodClassLoaded(resolvedTarget);
-                ReachabilityCG cg = new ReachabilityCG(
-                        Scene.v().getCallGraph(),
-                        new MethodContext(resolvedSource),
-                        new MethodContext(resolvedTarget));
-                cg.setMaxDepth(maxDepth);
-                cg.setMaxPaths(maxPaths);
-                List<MethodContext> paths = cg.analyzeCallGraph(
-                        cg.getSourceMethodContext(), cg.getTargetMethodContext());
-                int idx = 0;
-                for (MethodContext mc : paths) {
-                    idx++;
-                    List<String> methodChain = new ArrayList<>();
-                    for (SootMethod m : mc.getReverseMethodCallStack()) {
-                        methodChain.add(m.getSignature());
-                    }
-                    witnessPaths.add(new WitnessPath(
-                            idx,
-                            methodChain,
-                            Collections.emptyList(),
-                            formatShortChain(methodChain)));
+                try {
+                    SootConfig config = new SootConfig();
+                    config.setCallGraphAlgorithm(callGraphAlgorithm);
+                    config.setupSoot(effectiveClass, true, classesPath,
+                            Collections.singletonList(resolvedSource));
+                    ensureMethodClassLoaded(resolvedTarget);
+                    ReachabilityResult cg = analyzeLoadedCg(resolvedSource, resolvedTarget, callGraphAlgorithm,
+                            maxDepth, maxPaths, libraries, constructors, renderDot, site);
+                    return new ReachabilityResult(mode, resolvedSource, resolvedTarget,
+                            callGraphAlgorithm == null ? "CHA" : callGraphAlgorithm.toUpperCase(Locale.ROOT),
+                            cg.getPaths(), (System.nanoTime() - startNanos) / 1_000_000L, effectiveClass,
+                            maxDepth, maxPaths, cg.getLimits(), libraries, constructors, site);
+                } finally {
+                    // Paths are detached. Release Soot ZIP handles before clients replace the JAR on Windows.
+                    soot.SourceLocator.v().invalidateCaches();
                 }
-                break;
             }
             case CFG: {
                 ReachabilityCFG cfg = new ReachabilityCFG(
@@ -141,11 +153,18 @@ public final class UnifiedReachabilityAnalyzer {
                         new MethodContext(resolvedSource),
                         new MethodContext(resolvedTarget),
                         classesPath);
+                budget = cfg.budget;
                 cfg.setMaxDepth(maxDepth);
                 cfg.setMaxPaths(maxPaths);
                 ensureMethodClassLoaded(resolvedTarget);
                 SootMethod target = Scene.v().getMethod(resolvedTarget);
                 List<Context> contexts = cfg.inDynamicExtent(target);
+                if (renderDot) {
+                    int number = 0;
+                    for (TestCaseDroid.utils.DotGraphWrapper graph : cfg.markPaths(contexts)) {
+                        graph.plot(new MethodContext(resolvedSource), new MethodContext(resolvedTarget), ++number);
+                    }
+                }
                 int idx = 0;
                 for (Context ctx : contexts) {
                     idx++;
@@ -162,12 +181,15 @@ public final class UnifiedReachabilityAnalyzer {
                             methods,
                             stmts,
                             shortMethod(resolvedSource) + " -> " + shortMethod(resolvedTarget)
-                                    + " (" + stmts.size() + " CFG stmts)"));
+                                    + " (" + stmts.size() + " CFG stmts)",
+                            evidence.trace(List.of(Scene.v().getMethod(resolvedSource), target),
+                                    List.of(ctx.getReachedNode()))));
                 }
                 break;
             }
             case ICFG: {
-                ReachabilityICFG icfg = new ReachabilityICFG(effectiveClass, classesPath, callGraphAlgorithm);
+                ReachabilityICFG icfg = new ReachabilityICFG(effectiveClass, classesPath, callGraphAlgorithm, resolvedSource);
+                budget = icfg.budget;
                 icfg.setMaxDepth(maxDepth);
                 icfg.setMaxPaths(maxPaths);
                 ensureMethodClassLoaded(resolvedSource);
@@ -175,12 +197,15 @@ public final class UnifiedReachabilityAnalyzer {
                 SootMethod source = Scene.v().getMethod(resolvedSource);
                 SootMethod target = Scene.v().getMethod(resolvedTarget);
                 List<Context> contexts = icfg.inDynamicExtent(source, target);
-                witnessPaths.addAll(fromContexts(contexts));
+                witnessPaths.addAll(fromContexts(contexts, evidence));
                 break;
             }
             case BICFG: {
-                BackwardReachabilityICFG bicfg = new BackwardReachabilityICFG(
-                        effectiveClass, classesPath, callGraphAlgorithm);
+                SootConfig config = new SootConfig();
+                config.setCallGraphAlgorithm(callGraphAlgorithm);
+                config.setupSoot(effectiveClass, true, classesPath, List.of(resolvedSource));
+                BackwardReachabilityICFG bicfg = new BackwardReachabilityICFG(Scene.v().getCallGraph());
+                budget = bicfg.budget;
                 bicfg.setMaxDepth(maxDepth);
                 bicfg.setMaxPaths(maxPaths);
                 ensureMethodClassLoaded(resolvedSource);
@@ -188,7 +213,7 @@ public final class UnifiedReachabilityAnalyzer {
                 SootMethod source = Scene.v().getMethod(resolvedSource);
                 SootMethod target = Scene.v().getMethod(resolvedTarget);
                 List<Context> contexts = bicfg.inDynamicExtent(source, target);
-                witnessPaths.addAll(fromContexts(contexts));
+                witnessPaths.addAll(fromContexts(contexts, evidence));
                 break;
             }
             case UNKNOWN_SOURCE: {
@@ -201,11 +226,12 @@ public final class UnifiedReachabilityAnalyzer {
                 }
                 ensureMethodClassLoaded(resolvedTarget);
                 BackwardReachabilityICFG bicfg = new BackwardReachabilityICFG(Scene.v().getCallGraph());
+                budget = bicfg.budget;
                 bicfg.setMaxDepth(maxDepth);
                 bicfg.setMaxPaths(maxPaths);
                 SootMethod target = Scene.v().getMethod(resolvedTarget);
                 List<Context> contexts = bicfg.findUnknownSourcesForMethod(target);
-                witnessPaths.addAll(fromContexts(contexts));
+                witnessPaths.addAll(fromContexts(contexts, evidence));
                 break;
             }
             default:
@@ -219,7 +245,65 @@ public final class UnifiedReachabilityAnalyzer {
                 resolvedTarget,
                 callGraphAlgorithm == null ? "CHA" : callGraphAlgorithm.toUpperCase(Locale.ROOT),
                 witnessPaths,
-                durationMs);
+                durationMs, effectiveClass, maxDepth, maxPaths,
+                budget.limits().stream().map(Enum::name).collect(Collectors.toList()),
+                false, false, null);
+    }
+
+    /** Query the current, already configured Soot scene, e.g. for a fixed benchmark cohort. */
+    public static ReachabilityResult analyzeLoadedCg(String resolvedSource, String resolvedTarget,
+            String algorithm, int maxDepth, int maxPaths, boolean libraries, boolean constructors,
+            boolean renderDot, KnownSite site) {
+        long start = System.nanoTime();
+        ArgumentEvidence evidence = new ArgumentEvidence();
+        List<WitnessPath> witnessPaths = new ArrayList<>();
+        ReachabilityCG cg = new ReachabilityCG(
+                Scene.v().getCallGraph(),
+                new MethodContext(resolvedSource),
+                new MethodContext(resolvedTarget));
+        Scene.v().getMethod(resolvedTarget); // reject misspelled targets instead of reporting a negative
+        cg.setIncludeLibraryMethods(libraries);
+        cg.setIncludeConstructors(constructors);
+        SearchBudget budget = cg.budget;
+        cg.setMaxDepth(maxDepth);
+        cg.setMaxPaths(maxPaths);
+        List<MethodContext> paths = cg.analyzeCallGraph(
+                cg.getSourceMethodContext(), cg.getTargetMethodContext());
+        int idx = 0;
+        for (MethodContext mc : paths) {
+            idx++;
+            List<String> methodChain = new ArrayList<>();
+            for (SootMethod m : mc.getReverseMethodCallStack()) {
+                methodChain.add(m.getSignature());
+            }
+            List<SootMethod> methods = new ArrayList<>(mc.getReverseMethodCallStack());
+            List<Unit> sites = new ArrayList<>();
+            List<String> trace = new ArrayList<>();
+            for (int i = 1; i < methods.size(); i++) {
+                Iterator<Edge> edges = cg.getCallGraph().edgesOutOf(methods.get(i - 1));
+                Unit unique = null;
+                int count = 0;
+                while (edges.hasNext()) {
+                    Edge edge = edges.next();
+                    if (edge.tgt().equals(methods.get(i))) {
+                        unique = edge.srcUnit();
+                        count++;
+                        trace.add("[" + i + "] " + statement(unique));
+                    }
+                }
+                sites.add(count == 1 ? unique : null);
+            }
+            witnessPaths.add(new WitnessPath(idx, methodChain, trace, formatShortChain(methodChain),
+                    evidence.trace(methods, sites), site == null ? null : site.evaluate(methods, sites)));
+            if (renderDot) {
+                TestCaseDroid.utils.DotGraphWrapper.methodContextToDotGraph(
+                        mc, cg.getSourceMethodContext(), cg.getTargetMethodContext(), idx);
+            }
+        }
+        return new ReachabilityResult(Mode.CG, resolvedSource, resolvedTarget, algorithm, witnessPaths,
+                (System.nanoTime() - start) / 1_000_000L, DataFlowAnalyzer.extractClassFromSignature(resolvedSource),
+                maxDepth, maxPaths, budget.limits().stream().map(Enum::name).collect(Collectors.toList()),
+                libraries, constructors, site);
     }
 
     private static void ensureMethodClassLoaded(String signature) {
@@ -242,34 +326,21 @@ public final class UnifiedReachabilityAnalyzer {
         return trimmed;
     }
 
-    private static List<WitnessPath> fromContexts(List<Context> contexts) {
+    private static String statement(Unit unit) {
+        if (unit == null) return "[implicit call]";
+        int line = unit.getJavaSourceStartLineNumber();
+        return (line > 0 ? "[L" + line + "] " : "") + unit;
+    }
+
+    private static List<WitnessPath> fromContexts(List<Context> contexts, ArgumentEvidence evidence) {
         List<WitnessPath> list = new ArrayList<>();
-        int idx = 0;
         for (Context ctx : contexts) {
-            idx++;
-            Set<String> dedupConsecutive = new LinkedHashSet<>();
-            List<String> methodChain = new ArrayList<>();
-            String prev = null;
-            for (SootMethod m : ctx.getMethodCallStack()) {
-                String sig = m.getSignature();
-                if (!sig.equals(prev)) {
-                    methodChain.add(sig);
-                    dedupConsecutive.add(sig);
-                    prev = sig;
-                }
-            }
-            List<String> stmtTrace = new ArrayList<>();
-            for (Unit u : ctx.getCallStack()) {
-                if (u != null) {
-                    int line = u.getJavaSourceStartLineNumber();
-                    stmtTrace.add((line > 0 ? "[L" + line + "] " : "") + u);
-                }
-            }
-            list.add(new WitnessPath(
-                    idx,
-                    methodChain,
-                    stmtTrace,
-                    formatShortChain(methodChain)));
+            List<SootMethod> methods = new ArrayList<>(ctx.getMethodCallStack());
+            List<String> chain = methods.stream().map(SootMethod::getSignature).collect(Collectors.toList());
+            List<Unit> sites = new ArrayList<>(ctx.isBackward() ? ctx.getReversedCallStack() : ctx.getCallStack());
+            List<String> trace = sites.stream().map(UnifiedReachabilityAnalyzer::statement).collect(Collectors.toList());
+            list.add(new WitnessPath(list.size() + 1, chain, trace, formatShortChain(chain),
+                    ctx.isBackward() ? evidence.trace(methods, sites) : Collections.emptyList()));
         }
         return list;
     }
@@ -280,7 +351,12 @@ public final class UnifiedReachabilityAnalyzer {
         }
         List<String> shortNames = new ArrayList<>(signatures.size());
         for (String sig : signatures) {
-            shortNames.add(shortMethod(sig));
+            String label = shortMethod(sig);
+            if (!shortNames.isEmpty() && sig.startsWith("<") && sig.contains(":")
+                    && signatures.get(shortNames.size() - 1).startsWith(sig.substring(0, sig.indexOf(':') + 1))) {
+                label = label.substring(label.indexOf('.') + 1);
+            }
+            shortNames.add(label);
         }
         return String.join(" -> ", shortNames);
     }
@@ -293,7 +369,9 @@ public final class UnifiedReachabilityAnalyzer {
             MethodContext mc = new MethodContext(signature);
             int dot = mc.getClassName().lastIndexOf('.');
             String shortCls = dot >= 0 ? mc.getClassName().substring(dot + 1) : mc.getClassName();
-            return shortCls + "." + mc.getMethodName() + "()";
+            String params = mc.getParamTypes().stream().map(p -> p.substring(p.lastIndexOf('.') + 1))
+                    .collect(Collectors.joining(", "));
+            return shortCls + "." + mc.getMethodName() + "(" + params + ")";
         } catch (RuntimeException ignored) {
             return signature;
         }
@@ -307,6 +385,17 @@ public final class UnifiedReachabilityAnalyzer {
         private final String algorithm;
         private final List<WitnessPath> paths;
         private final long durationMs;
+        private final String entryClass;
+        private final int maxDepth;
+        private final int maxPaths;
+        private final List<String> limits;
+        private final boolean includeLibraries;
+        private final boolean includeConstructors;
+        private final KnownSite knownSite;
+
+        public String getStatus() {
+            return isReachable() ? "REACHABLE" : limits.isEmpty() ? "NO_PATH_IN_SCOPE" : "INCONCLUSIVE";
+        }
 
         public ReachabilityResult(Mode mode,
                                   String sourceMethodSignature,
@@ -314,6 +403,21 @@ public final class UnifiedReachabilityAnalyzer {
                                   String algorithm,
                                   List<WitnessPath> paths,
                                   long durationMs) {
+            this(mode, sourceMethodSignature, targetMethodSignature, algorithm, paths, durationMs,
+                    null, -1, -1, List.of(), false, false, null);
+        }
+
+        private ReachabilityResult(Mode mode, String sourceMethodSignature, String targetMethodSignature,
+                                   String algorithm, List<WitnessPath> paths, long durationMs, String entryClass,
+                                   int maxDepth, int maxPaths, List<String> limits,
+                                   boolean includeLibraries, boolean includeConstructors, KnownSite site) {
+            this.knownSite = site;
+            this.entryClass = entryClass;
+            this.maxDepth = maxDepth;
+            this.maxPaths = maxPaths;
+            this.limits = List.copyOf(limits);
+            this.includeLibraries = includeLibraries;
+            this.includeConstructors = includeConstructors;
             this.mode = mode;
             this.sourceMethodSignature = sourceMethodSignature;
             this.targetMethodSignature = targetMethodSignature;
@@ -333,11 +437,25 @@ public final class UnifiedReachabilityAnalyzer {
         private final List<String> methodSignatures;
         private final List<String> statementTrace;
         private final String summary;
+        private final List<String> argumentOrigins;
+        private final KnownSite.Check siteCheck;
 
         public WitnessPath(int index,
                            List<String> methodSignatures,
                            List<String> statementTrace,
                            String summary) {
+            this(index, methodSignatures, statementTrace, summary, List.of());
+        }
+
+        private WitnessPath(int index, List<String> methodSignatures, List<String> statementTrace,
+                            String summary, List<String> argumentOrigins) {
+            this(index, methodSignatures, statementTrace, summary, argumentOrigins, null);
+        }
+
+        private WitnessPath(int index, List<String> methodSignatures, List<String> statementTrace,
+                            String summary, List<String> argumentOrigins, KnownSite.Check check) {
+            this.siteCheck = check;
+            this.argumentOrigins = List.copyOf(argumentOrigins);
             this.index = index;
             this.methodSignatures = Collections.unmodifiableList(new ArrayList<>(methodSignatures));
             this.statementTrace = Collections.unmodifiableList(new ArrayList<>(statementTrace));

@@ -4,7 +4,9 @@ import TestCaseDroid.analysis.dataflow.DataFlowAnalyzer;
 import TestCaseDroid.analysis.info.ClassInfo;
 import TestCaseDroid.analysis.info.ClassInfoExtractor;
 import TestCaseDroid.analysis.info.WorkspaceScanner;
+import TestCaseDroid.analysis.reachability.UnifiedReachabilityAnalyzer;
 import TestCaseDroid.visualization.I18n;
+import TestCaseDroid.visualization.CallGraphCanvas;
 import TestCaseDroid.visualization.StaticAnalysisWorkbenchPanel;
 import TestCaseDroid.visualization.WorkbenchTheme;
 
@@ -16,13 +18,10 @@ import java.awt.Graphics2D;
 import java.awt.RenderingHints;
 import java.awt.image.BufferedImage;
 import java.io.File;
-import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.Collections;
-import java.util.List;
 
 /**
- * Generates deterministic high-DPI Light & Dark screenshots of the modern
+ * Generates Light & Dark screenshots of the modern
  * FlatLaf Swing Static Analysis Workbench for documentation and visual QA.
  */
 public final class VisualizerScreenshotRenderer {
@@ -40,64 +39,58 @@ public final class VisualizerScreenshotRenderer {
                 "TestCaseDroid.test.callgraph.StaticAnalysisFixtures",
                 "target/classes");
 
+        String ex = "TestCaseDroid.test.callgraph.CallGraphExamples";
+        String fixture = "TestCaseDroid.test.callgraph.StaticAnalysisFixtures";
+        CallGraphSnapshot graph = CallGraphAnalyzer.analyze(ex, "<" + ex + ": void diamondEntry()>",
+                "target/classes", "CHA", new CallGraphAnalysisOptions().setMaxDepth(12).setMaxNodes(1500));
+        UnifiedReachabilityAnalyzer.ReachabilityResult result = UnifiedReachabilityAnalyzer.analyze(
+                UnifiedReachabilityAnalyzer.Mode.UNKNOWN_SOURCE, fixture, null,
+                "<" + fixture + ": void dangerSqlSink(java.lang.String)>", "target/classes", "CHA", 12, 100);
         SwingUtilities.invokeAndWait(() -> {
             try {
-                renderLightGraphStudio(wsIndex);
-                renderDarkDataflowStudio(wsIndex, df, ci);
+                I18n.setLang(I18n.Lang.ZH);
+                WorkbenchTheme.install(false);
+                StaticAnalysisWorkbenchPanel panel = new StaticAnalysisWorkbenchPanel("target/classes", graph);
+                panel.loadWorkspaceIndex(wsIndex);
+                panel.getCanvas().setOrientation(CallGraphCanvas.LayoutOrientation.TOP_TO_BOTTOM);
+                panel.getCanvas().setHighlightedPath(Arrays.asList(
+                        "<" + ex + ": void diamondEntry()>", "<" + ex + ": void left()>",
+                        "<" + ex + ": void shared()>", "<" + ex + ": void diamondSink()>"));
+                render(panel, "README.assets/callgraph-explorer.png", 1460, 880);
+                panel.loadReachabilityResult(result);
+                panel.selectStudioTab(1);
+                panel.selectWitnessPath(2);
+                render(panel, "README.assets/workbench-reach.png", 1280, 780);
+                panel.selectStudioTab(4);
+                render(panel, "README.assets/workbench-review.png", 1280, 780);
+                I18n.setLang(I18n.Lang.EN);
+                WorkbenchTheme.install(true);
+                StaticAnalysisWorkbenchPanel dark = new StaticAnalysisWorkbenchPanel("target/classes", null);
+                dark.loadWorkspaceIndex(wsIndex);
+                dark.loadDataFlowSnapshot(df, ci);
+                dark.selectStudioTab(2);
+                render(dark, "README.assets/workbench-dark.png", 1460, 880);
+                dark.loadReachabilityResult(result);
+                dark.selectStudioTab(1);
+                render(dark, "target/compact.png", 1024, 650);
             } catch (Exception exception) {
                 throw new RuntimeException(exception);
             }
         });
     }
 
-    private static void renderLightGraphStudio(WorkspaceScanner.WorkspaceIndex wsIndex) throws Exception {
-        I18n.setLang(I18n.Lang.ZH);
-        WorkbenchTheme.install(false);
-        CallGraphSnapshot snap = snapshot();
-        StaticAnalysisWorkbenchPanel panel = new StaticAnalysisWorkbenchPanel("target/classes", snap);
-        panel.loadWorkspaceIndex(wsIndex);
-        panel.getCanvas().setHighlightedPath(Arrays.asList(
-                "<demo.checkout.OrderService: void checkout()>",
-                "<demo.checkout.OrderService: void charge()>",
-                "<demo.checkout.OrderService: void retryPayment()>"));
-        panel.setSize(1540, 920);
-        layout(panel);
-
-        BufferedImage image = new BufferedImage(1540, 920, BufferedImage.TYPE_INT_ARGB);
+    private static void render(StaticAnalysisWorkbenchPanel panel, String file, int width, int height)
+            throws Exception {
+        panel.setSize(width, height);
+        for (int i = 0; i < 3; i++) layout(panel);
+        BufferedImage image = new BufferedImage(width, height, BufferedImage.TYPE_INT_ARGB);
         Graphics2D graphics = image.createGraphics();
         graphics.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
         graphics.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
-        panel.printAll(graphics);
+        panel.paint(graphics); // JTable suppresses the selected row in print mode.
         graphics.dispose();
-
-        File output = new File("README.assets/callgraph-explorer.png");
-        ImageIO.write(image, "png", output);
-        System.out.println("Rendered Light Workbench -> " + output.getAbsolutePath());
-    }
-
-    private static void renderDarkDataflowStudio(WorkspaceScanner.WorkspaceIndex wsIndex,
-                                                 DataFlowAnalyzer.MethodDataFlowSnapshot df,
-                                                 ClassInfo ci) throws Exception {
-        I18n.setLang(I18n.Lang.EN);
-        WorkbenchTheme.install(true);
-        StaticAnalysisWorkbenchPanel panel = new StaticAnalysisWorkbenchPanel("target/classes", snapshot());
-        panel.loadWorkspaceIndex(wsIndex);
-        panel.loadDataFlowSnapshot(df, ci);
-        panel.selectStudioTab(2);
-        panel.setSize(1540, 920);
-        layout(panel);
-
-        BufferedImage image = new BufferedImage(1540, 920, BufferedImage.TYPE_INT_ARGB);
-        Graphics2D graphics = image.createGraphics();
-        graphics.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-        graphics.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
-        panel.printAll(graphics);
-        graphics.dispose();
-
-        File output = new File("README.assets/workbench-dark.png");
-        ImageIO.write(image, "png", output);
-        System.out.println("Rendered Dark Workbench -> " + output.getAbsolutePath());
-        WorkbenchTheme.install(false);
+        ImageIO.write(image, "png", new File(file));
+        System.out.println("Rendered " + file);
     }
 
     private static void layout(Component component) {
@@ -108,79 +101,5 @@ public final class VisualizerScreenshotRenderer {
                 layout(child);
             }
         }
-    }
-
-    private static CallGraphSnapshot snapshot() {
-        String owner = "demo.checkout.OrderService";
-        List<CallGraphSnapshot.MethodNode> nodes = new ArrayList<>();
-        nodes.add(node(owner, "checkout", 0));
-        nodes.add(node(owner, "validate", 1));
-        nodes.add(node(owner, "reserveInventory", 1));
-        nodes.add(node(owner, "charge", 1));
-        nodes.add(node(owner, "audit", 2));
-        CallGraphSnapshot.MethodNode retry = node(owner, "retryPayment", 2);
-        retry.setRecursive(true);
-        nodes.add(retry);
-
-        List<CallGraphSnapshot.CallEdge> edges = Arrays.asList(
-                edge("checkout-validate", nodes.get(0), nodes.get(1), 42, "validate(order)"),
-                edge("checkout-reserve", nodes.get(0), nodes.get(2), 45, "reserveInventory(order)"),
-                edge("checkout-charge", nodes.get(0), nodes.get(3), 48, "charge(order)"),
-                edge("validate-audit", nodes.get(1), nodes.get(4), 71, "audit(order)"),
-                edge("charge-retry", nodes.get(3), nodes.get(5), 109, "retryPayment(order)"),
-                edge("retry-retry", nodes.get(5), nodes.get(5), 128, "retryPayment(order)"));
-
-        return new CallGraphSnapshot(
-                new CallGraphSnapshot.Metadata(
-                        owner,
-                        nodes.get(0).getId(),
-                        "SPARK",
-                        "target/classes",
-                        12,
-                        2000,
-                        true,
-                        true),
-                nodes,
-                edges,
-                Collections.singletonList(Collections.singletonList(retry.getId())),
-                Collections.singletonList(
-                        "<demo.checkout.LegacyPayment: void unused()>"),
-                Collections.singletonList(
-                        "Spark pointer analysis pruned uninstantiated gateway subtypes."),
-                false);
-    }
-
-    private static CallGraphSnapshot.MethodNode node(String owner, String name, int depth) {
-        return new CallGraphSnapshot.MethodNode(
-                "<" + owner + ": void " + name + "()>",
-                "demo.checkout",
-                owner,
-                name,
-                "void " + name + "()",
-                "void",
-                Collections.emptyList(),
-                "public",
-                true,
-                false,
-                false,
-                true,
-                depth,
-                40 + depth * 30);
-    }
-
-    private static CallGraphSnapshot.CallEdge edge(String id,
-                                                   CallGraphSnapshot.MethodNode source,
-                                                   CallGraphSnapshot.MethodNode target,
-                                                   int line,
-                                                   String statement) {
-        return new CallGraphSnapshot.CallEdge(
-                id,
-                source.getId(),
-                target.getId(),
-                "VIRTUAL",
-                statement,
-                line,
-                true,
-                true);
     }
 }

@@ -1,4 +1,9 @@
 target/
+.env
+.env.*
+!.env.example
+desktop/node_modules/
+desktop/dist/
 !.mvn/wrapper/maven-wrapper.jar
 !**/src/main/**/target/
 !**/src/test/**/target/

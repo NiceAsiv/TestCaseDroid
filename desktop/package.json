@@ -1,0 +1,30 @@
+{
+  "name": "testcasedroid-desktop",
+  "productName": "TestCaseDroid Studio",
+  "private": true,
+  "version": "1.5.0",
+  "main": "main.cjs",
+  "scripts": {
+    "build": "node --check main.cjs && node --check preload.cjs && vue-tsc --noEmit && vite build",
+    "pack": "npm run build && node package.cjs",
+    "refresh": "npm run build && node package.cjs --refresh",
+    "archive": "node package.cjs --archive",
+    "msi": "node msi.cjs",
+    "smoke": "node smoke.cjs"
+  },
+  "dependencies": {
+    "@dagrejs/dagre": "^1.1.5",
+    "@lucide/vue": "^1.0.0",
+    "vue": "^3.5.0"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "@vitejs/plugin-vue": "^6.0.0",
+    "electron": "45.7.0",
+    "playwright-core": "^1.66.0",
+    "prettier": "^3.10.2",
+    "typescript": "^5.9.3",
+    "vite": "^7.3.0",
+    "vue-tsc": "^3.2.0"
+  }
+}

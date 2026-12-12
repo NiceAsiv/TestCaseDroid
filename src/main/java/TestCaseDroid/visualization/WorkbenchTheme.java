@@ -1,8 +1,8 @@
 package TestCaseDroid.visualization;
 
-import com.formdev.flatlaf.FlatDarkLaf;
+import com.formdev.flatlaf.FlatDarculaLaf;
 import com.formdev.flatlaf.FlatLaf;
-import com.formdev.flatlaf.FlatLightLaf;
+import com.formdev.flatlaf.FlatIntelliJLaf;
 
 import javax.swing.BorderFactory;
 import javax.swing.Icon;
@@ -20,15 +20,14 @@ import java.awt.Graphics;
 import java.awt.Graphics2D;
 import java.awt.GraphicsEnvironment;
 import java.awt.RenderingHints;
-import java.awt.Window;
 import java.awt.geom.Ellipse2D;
 import java.awt.geom.Path2D;
 import java.awt.geom.RoundRectangle2D;
-import java.util.Arrays;
-import java.util.HashSet;
-import java.util.Locale;
-import java.util.Set;
-import javax.swing.SwingUtilities;
+import java.io.InputStream;
+import java.io.IOException;
+import java.awt.FontFormatException;
+import javax.swing.plaf.FontUIResource;
+import javax.swing.plaf.ColorUIResource;
 
 /**
  * Centralized FlatLaf theme manager, semantic color palette (Light & Dark),
@@ -36,8 +35,16 @@ import javax.swing.SwingUtilities;
  */
 public final class WorkbenchTheme {
     private static volatile boolean darkMode = false;
-    private static volatile String uiFontFamily;
-    private static volatile String monoFontFamily;
+    private static final Font UI_FONT = loadFont();
+
+    private static Font loadFont() {
+        try (InputStream font = WorkbenchTheme.class.getResourceAsStream("/fonts/OPPO Sans 4.0.ttf")) {
+            if (font != null) return Font.createFont(Font.TRUETYPE_FONT, font);
+        } catch (IOException | FontFormatException ignored) {
+            // Keep the workbench usable on JREs without support for this font.
+        }
+        return new Font(Font.SANS_SERIF, Font.PLAIN, 13);
+    }
 
     private WorkbenchTheme() {
     }
@@ -53,33 +60,44 @@ public final class WorkbenchTheme {
     public static void install(boolean dark) {
         darkMode = dark;
         try {
-            UIManager.put("Button.arc", 10);
-            UIManager.put("Component.arc", 10);
-            UIManager.put("CheckBox.arc", 6);
-            UIManager.put("ProgressBar.arc", 10);
-            UIManager.put("TextComponent.arc", 10);
-            UIManager.put("ScrollBar.thumbArc", 999);
-            UIManager.put("ScrollBar.thumbInsets", new java.awt.Insets(2, 2, 2, 2));
+            if (dark) FlatDarculaLaf.setup();
+            else FlatIntelliJLaf.setup();
+            Palette p = palette();
+            UIManager.put("defaultFont", new FontUIResource(uiFont(Font.PLAIN, 13)));
+            for (String key : new String[]{"Panel", "SplitPane", "TabbedPane", "ToolBar", "CheckBox"}) {
+                UIManager.put(key + ".background", new ColorUIResource(p.appBg));
+            }
+            for (String key : new String[]{"TextArea", "TextField", "ComboBox", "List", "Tree", "Table",
+                    "Viewport", "FormattedTextField", "Button", "ToggleButton", "TableHeader", "ScrollPane"}) {
+                UIManager.put(key + ".background", new ColorUIResource(p.surface));
+                UIManager.put(key + ".foreground", new ColorUIResource(p.textPrimary));
+            }
+            for (String key : new String[]{"Table", "Tree", "List", "ToggleButton"}) {
+                UIManager.put(key + ".selectionBackground", new ColorUIResource(p.accentSoft));
+                UIManager.put(key + ".selectionForeground", new ColorUIResource(p.textPrimary));
+            }
+            UIManager.put("TextArea.inactiveBackground", new ColorUIResource(p.surface));
+            UIManager.put("Table.selectionInactiveBackground", new ColorUIResource(p.accentSoft));
+            UIManager.put("Table.selectionInactiveForeground", new ColorUIResource(p.textPrimary));
+            UIManager.put("TextArea.inactiveForeground", new ColorUIResource(p.textPrimary));
+            UIManager.put("ToggleButton.selectedBackground", new ColorUIResource(p.accentSoft));
+            UIManager.put("Component.borderColor", new ColorUIResource(p.border));
+            UIManager.put("Button.borderColor", new ColorUIResource(p.border));
+            UIManager.put("TabbedPane.underlineColor", new ColorUIResource(p.accent));
+            UIManager.put("TabbedPane.selectedBackground", new ColorUIResource(p.surface));
+            UIManager.put("TabbedPane.tabInsets", new java.awt.Insets(0, 12, 0, 12));
+            UIManager.put("Button.margin", new java.awt.Insets(4, 10, 4, 10));
+            UIManager.put("Button.arc", 6);
+            UIManager.put("Component.arc", 6);
+            UIManager.put("TextComponent.arc", 6);
+            UIManager.put("ScrollBar.thumbArc", 8);
             UIManager.put("ScrollBar.width", 10);
-            UIManager.put("TabbedPane.showTabSeparators", false);
             UIManager.put("TabbedPane.tabHeight", 36);
-            UIManager.put("SplitPane.dividerSize", 6);
-            UIManager.put("Tree.rowHeight", 26);
-            UIManager.put("Table.rowHeight", 28);
+            UIManager.put("SplitPane.dividerSize", 5);
+            UIManager.put("Tree.rowHeight", 25);
+            UIManager.put("Table.rowHeight", 30);
             UIManager.put("Component.focusWidth", 1);
-
-            if (dark) {
-                FlatDarkLaf.setup();
-            } else {
-                FlatLightLaf.setup();
-            }
-            if (!GraphicsEnvironment.isHeadless()) {
-                FlatLaf.updateUI();
-                for (Window window : Window.getWindows()) {
-                    SwingUtilities.updateComponentTreeUI(window);
-                    window.repaint();
-                }
-            }
+            if (!GraphicsEnvironment.isHeadless()) FlatLaf.updateUI();
         } catch (Exception ignored) {
             if (!GraphicsEnvironment.isHeadless()) {
                 try {
@@ -95,39 +113,12 @@ public final class WorkbenchTheme {
         install(!darkMode);
     }
 
-    private static String uiFontFamily() {
-        if (uiFontFamily == null) {
-            uiFontFamily = pickFont("Microsoft YaHei UI", "Segoe UI", "PingFang SC", "Inter", Font.SANS_SERIF);
-        }
-        return uiFontFamily;
-    }
-
     public static Font uiFont(int style, float size) {
-        return new Font(uiFontFamily(), style, Math.round(size));
+        return UI_FONT.deriveFont(style, size);
     }
 
-    public static Font monoFont(int style, float size) {
-        if (monoFontFamily == null) {
-            monoFontFamily = pickFont("JetBrains Mono", "Cascadia Mono", "Consolas", "SF Mono", Font.MONOSPACED);
-        }
-        return new Font(monoFontFamily, style, Math.round(size));
-    }
-
-    private static String pickFont(String... candidates) {
-        try {
-            if (!GraphicsEnvironment.isHeadless()) {
-                Set<String> available = new HashSet<>(Arrays.asList(
-                        GraphicsEnvironment.getLocalGraphicsEnvironment().getAvailableFontFamilyNames(Locale.ROOT)));
-                for (String c : candidates) {
-                    if (available.contains(c)) {
-                        return c;
-                    }
-                }
-            }
-        } catch (Exception ignored) {
-            // Fall through to sans-serif/monospaced logical font.
-        }
-        return candidates[candidates.length - 1];
+    public static Font codeFont(int style, float size) {
+        return uiFont(style, size);
     }
 
     public static Border cardBorder() {
@@ -146,11 +137,11 @@ public final class WorkbenchTheme {
     public static void stylePrimaryButton(JButton button) {
         Palette p = palette();
         button.setFont(uiFont(Font.BOLD, 12.5f));
-        button.setBackground(p.accent);
+        button.setBackground(darkMode ? new Color(0x3574F0) : p.accent);
         button.setForeground(Color.WHITE);
         button.setFocusPainted(false);
         button.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
-        button.putClientProperty("JButton.buttonType", "roundRect");
+        button.setMargin(new java.awt.Insets(4, 10, 4, 10));
     }
 
     public static JButton subtleButton(String text, Icon icon) {
@@ -158,7 +149,7 @@ public final class WorkbenchTheme {
         button.setFont(uiFont(Font.PLAIN, 12f));
         button.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
         button.setFocusPainted(false);
-        button.putClientProperty("JButton.buttonType", "roundRect");
+        button.setMargin(new java.awt.Insets(4, 10, 4, 10));
         return button;
     }
 
@@ -171,20 +162,20 @@ public final class WorkbenchTheme {
      */
     public static final class Palette {
         public static final Palette LIGHT = new Palette(
-                new Color(246, 248, 252), // appBg
+                new Color(247, 248, 250), // appBg
                 new Color(255, 255, 255), // surface
                 new Color(248, 250, 252), // surfaceAlt
-                new Color(241, 245, 249), // canvasBg
+                new Color(251, 252, 254), // canvasBg
                 new Color(220, 228, 238), // canvasGrid
                 new Color(226, 232, 240), // border
                 new Color(15, 23, 42),    // textPrimary
                 new Color(71, 85, 105),   // textSecondary
                 new Color(100, 116, 139), // textMuted
-                new Color(37, 99, 235),   // accent (Indigo/Blue)
+                new Color(49, 95, 184),   // accent (Indigo/Blue)
                 new Color(219, 234, 254), // accentSoft
-                new Color(16, 185, 129),  // emerald
+                new Color(16, 125, 98),  // emerald
                 new Color(236, 253, 245), // emeraldSoft
-                new Color(245, 158, 11),  // amber
+                new Color(183, 102, 14),  // amber
                 new Color(254, 243, 199), // amberSoft
                 new Color(225, 29, 72),   // rose
                 new Color(255, 228, 230), // roseSoft
@@ -195,27 +186,13 @@ public final class WorkbenchTheme {
         );
 
         public static final Palette DARK = new Palette(
-                new Color(15, 23, 42),    // appBg (#0F172A)
-                new Color(30, 41, 59),    // surface (#1E293B)
-                new Color(23, 32, 48),    // surfaceAlt
-                new Color(13, 20, 36),    // canvasBg
-                new Color(33, 45, 66),    // canvasGrid
-                new Color(51, 65, 85),    // border (#334155)
-                new Color(241, 245, 249), // textPrimary
-                new Color(148, 163, 184), // textSecondary
-                new Color(100, 116, 139), // textMuted
-                new Color(59, 130, 246),  // accent (#3B82F6)
-                new Color(30, 58, 138),   // accentSoft
-                new Color(52, 211, 153),  // emerald
-                new Color(20, 58, 50),    // emeraldSoft
-                new Color(251, 191, 36),  // amber
-                new Color(69, 49, 18),    // amberSoft
-                new Color(251, 113, 133), // rose
-                new Color(69, 24, 38),    // roseSoft
-                new Color(167, 139, 250), // violet
-                new Color(49, 34, 82),    // violetSoft
-                new Color(100, 116, 139), // edgeDefault
-                new Color(0, 0, 0, 85)    // shadow
+                new Color(0x2B2D30), new Color(0x1E1F22), new Color(0x303237),
+                new Color(0x1E1F22), new Color(0x303237), new Color(0x43454A),
+                new Color(0xDFE1E5), new Color(0xBCBEC4), new Color(0xA8ADBD),
+                new Color(0x548AF7), new Color(0x253C60), new Color(0x73C991),
+                new Color(0x203E32), new Color(0xE8A85B), new Color(0x49361E),
+                new Color(0xF68383), new Color(0x502729), new Color(0xBD9AFF),
+                new Color(0x3B3154), new Color(0x748299), new Color(0, 0, 0, 55)
         );
 
         public final Color appBg;

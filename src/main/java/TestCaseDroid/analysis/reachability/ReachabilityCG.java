@@ -29,6 +29,8 @@ import static TestCaseDroid.utils.DotGraphWrapper.methodContextToDotGraph;
 public class ReachabilityCG {
     private MethodContext sourceMethodContext;
     private MethodContext targetMethodContext;
+    @Getter(lombok.AccessLevel.NONE)
+    final SearchBudget budget = new SearchBudget();
     private final CallGraph callGraph;
     /** Maximum number of call edges in one returned path. */
     private int maxDepth = 100;
@@ -115,6 +117,7 @@ public class ReachabilityCG {
      */
     public List<MethodContext> analyzeCallGraph(MethodContext source, MethodContext target) {
         validateBounds();
+        budget.reset();
         SootMethod sourceMethod = Scene.v().getMethod(source.getMethodSignature());
         String targetSignature = target.getMethodSignature();
 
@@ -129,18 +132,17 @@ public class ReachabilityCG {
                 results.add(toMethodContext(current.path));
                 continue;
             }
-            if (current.edgeCount() >= maxDepth) {
-                continue;
-            }
-
             for (SootMethod callee : calleesOf(currentMethod)) {
                 if (!callee.getSignature().equals(targetSignature) && !isEligible(callee)) {
                     continue;
                 }
-                if (!current.contains(callee)) {
+                if (!current.contains(callee) && budget.enqueue(current.edgeCount() + 1, maxDepth)) {
                     worklist.addLast(current.append(callee));
                 }
             }
+        }
+        if (!worklist.isEmpty()) {
+            budget.pathsLimited();
         }
         return results;
     }
