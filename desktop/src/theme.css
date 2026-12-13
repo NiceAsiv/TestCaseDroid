@@ -760,3 +760,40 @@ summary {
     padding: 0 6px;
   }
 }
+.triage-config label,
+.triage {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.triage-config label {
+  margin-right: 14px;
+}
+.triage-config input:not([type='checkbox']) {
+  width: 200px;
+}
+.triage {
+  padding: 9px 14px;
+  border-bottom: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--green);
+}
+.triage b,
+.triage button {
+  white-space: nowrap;
+}
+.triage span {
+  color: var(--dim);
+  line-height: 1.5;
+}
+.triage.pending,
+.triage-hint {
+  color: var(--blue);
+}
+.triage-hint {
+  line-height: 1.6;
+  margin: 8px 0;
+}
+.triage button {
+  margin-left: auto;
+}

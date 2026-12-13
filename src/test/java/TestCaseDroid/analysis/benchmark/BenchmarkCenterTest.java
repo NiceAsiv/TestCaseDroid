@@ -5,6 +5,21 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 class BenchmarkCenterTest {
+    @Test void jcgDiagnosticDoesNotCountWarningsAsPaths() throws Exception {
+        var suite=BenchmarkCenter.jcg();
+        assertEquals(61,suite.getIntValue("examples"));
+        assertEquals(73,suite.getIntValue("total"));
+        assertEquals(63,suite.getIntValue("positives"));
+        assertEquals(7,suite.getIntValue("controls"));
+        assertEquals(3,suite.getIntValue("skipped"));
+        assertEquals(35,suite.getIntValue("before"));
+        assertEquals(46,suite.getIntValue("after"));
+        assertEquals(0,suite.getIntValue("falsePositives"));
+        assertEquals(27,suite.getIntValue("flaggedMisses"));
+        assertEquals(0,suite.getIntValue("flaggedControls"));
+        assertEquals(20,suite.getIntValue("failed"));
+    }
+
     @Test void frozenCohort() throws Exception {
         var suite = BenchmarkCenter.evidence();
         assertEquals(0, suite.getIntValue("failed"));

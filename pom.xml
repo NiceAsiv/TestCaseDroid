@@ -47,6 +47,7 @@
                 <targetPath>benchmarks</targetPath>
                 <includes>
                     <include>juliet/results.csv</include>
+                    <include>jcg/results.jsonl</include>
                     <include>juliet/evidence.jsonl</include>
                     <include>cve-2021-29425/evidence.json</include>
                 </includes>

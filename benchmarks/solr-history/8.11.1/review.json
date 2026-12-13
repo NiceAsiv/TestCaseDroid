@@ -1,0 +1,115 @@
+{
+  "schema": "testcasedroid.advisory/1",
+  "cve": "CVE-2021-44228",
+  "records": [
+    {
+      "ghsa": "GHSA-jfh8-c2jp-5v3q",
+      "packageName": "org.apache.logging.log4j:log4j-core",
+      "updatedAt": "2025-10-22T19:13:26Z",
+      "severity": "critical",
+      "title": "Apache Log4j Core — historical Maven ranges (selected records)",
+      "range": ">= 2.13.0, < 2.15.0",
+      "fixed": "2.15.0",
+      "functions": [],
+      "candidates": [
+        {
+          "source": "SBOM",
+          "comparison": "OUT_OF_RANGE",
+          "version": "2.16.0"
+        }
+      ],
+      "identity": "COORDINATE_ONLY"
+    },
+    {
+      "ghsa": "GHSA-jfh8-c2jp-5v3q",
+      "packageName": "org.apache.logging.log4j:log4j-core",
+      "updatedAt": "2025-10-22T19:13:26Z",
+      "severity": "critical",
+      "title": "Apache Log4j Core — historical Maven ranges (selected records)",
+      "range": ">= 2.4, < 2.12.2",
+      "fixed": "2.12.2",
+      "functions": [],
+      "candidates": [
+        {
+          "source": "SBOM",
+          "comparison": "OUT_OF_RANGE",
+          "version": "2.16.0"
+        }
+      ],
+      "identity": "COORDINATE_ONLY"
+    },
+    {
+      "ghsa": "GHSA-jfh8-c2jp-5v3q",
+      "packageName": "org.apache.logging.log4j:log4j-core",
+      "updatedAt": "2025-10-22T19:13:26Z",
+      "severity": "critical",
+      "title": "Apache Log4j Core — historical Maven ranges (selected records)",
+      "range": ">= 2.0-beta9, < 2.3.1",
+      "fixed": "2.3.1",
+      "functions": [],
+      "candidates": [
+        {
+          "source": "SBOM",
+          "comparison": "OUT_OF_RANGE",
+          "version": "2.16.0"
+        }
+      ],
+      "identity": "COORDINATE_ONLY"
+    }
+  ],
+  "status": "NO_IN_RANGE_CANDIDATE",
+  "trigger": "NOT_TESTED",
+  "downstream": "solr-core-8.11.1.jar",
+  "projectKind": "JAR",
+  "source": "LOCAL_SNAPSHOT",
+  "checkedAt": "2026-12-12T18:01:09.777912700Z",
+  "advisorySha256": "17e230f1f5897650ecf6ea171a671417e19229160d4ec608b3fbe21b2bbf61f2",
+  "jarSha256": "c4cb8adf64004990990b33f45a9078c9ddcb184f23ebf35f77bd24f8a0897a63",
+  "sbomSha256": "85e9b3c4d1a5773a87b9ee4868bd98601690a1042095431649b2d0ab17d6687b",
+  "embeddedCount": 0,
+  "inventoryCount": 4,
+  "linkage": "NOT_ESTABLISHED",
+  "gaps": [],
+  "tools": {
+    "schema": "testcasedroid.case-tools/1",
+    "advisory": {
+      "gaps": [],
+      "cve": "CVE-2021-44228",
+      "functionsListedForInRange": false,
+      "source": "LOCAL_SNAPSHOT",
+      "count": 3
+    },
+    "downstream": {
+      "identity": "NOT_VERIFIED",
+      "candidates": [
+        {
+          "comparison": "OUT_OF_RANGE",
+          "source": "SBOM",
+          "version": "2.16.0",
+          "packageName": "org.apache.logging.log4j:log4j-core",
+          "range": ">= 2.13.0, < 2.15.0"
+        },
+        {
+          "comparison": "OUT_OF_RANGE",
+          "source": "SBOM",
+          "version": "2.16.0",
+          "packageName": "org.apache.logging.log4j:log4j-core",
+          "range": ">= 2.4, < 2.12.2"
+        },
+        {
+          "comparison": "OUT_OF_RANGE",
+          "source": "SBOM",
+          "version": "2.16.0",
+          "packageName": "org.apache.logging.log4j:log4j-core",
+          "range": ">= 2.0-beta9, < 2.3.1"
+        }
+      ]
+    },
+    "static_evidence": {
+      "linkage": "NOT_ESTABLISHED"
+    },
+    "runtime_evidence": {
+      "trigger": "NOT_TESTED"
+    }
+  }
+}

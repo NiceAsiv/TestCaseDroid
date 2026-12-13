@@ -1,0 +1,40 @@
+[
+  {
+    "type": "reviewed",
+    "cve_id": "CVE-2021-44228",
+    "ghsa_id": "GHSA-jfh8-c2jp-5v3q",
+    "updated_at": "2025-10-22T19:13:26Z",
+    "summary": "Apache Log4j Core — historical Maven ranges (selected records)",
+    "severity": "critical",
+    "withdrawn_at": null,
+    "vulnerabilities": [
+      {
+        "package": {
+          "ecosystem": "maven",
+          "name": "org.apache.logging.log4j:log4j-core"
+        },
+        "vulnerable_version_range": ">= 2.13.0, < 2.15.0",
+        "first_patched_version": "2.15.0",
+        "vulnerable_functions": []
+      },
+      {
+        "package": {
+          "ecosystem": "maven",
+          "name": "org.apache.logging.log4j:log4j-core"
+        },
+        "vulnerable_version_range": ">= 2.4, < 2.12.2",
+        "first_patched_version": "2.12.2",
+        "vulnerable_functions": []
+      },
+      {
+        "package": {
+          "ecosystem": "maven",
+          "name": "org.apache.logging.log4j:log4j-core"
+        },
+        "vulnerable_version_range": ">= 2.0-beta9, < 2.3.1",
+        "first_patched_version": "2.3.1",
+        "vulnerable_functions": []
+      }
+    ]
+  }
+]

@@ -34,9 +34,11 @@ not a historical user-data migration test. Never publish the fixture or change t
 for an ordinary upgrade. The release job checks the Windows checksums before assembling the
 full manifest. GitHub attestation is not Windows Authenticode signing.
 
-For branch builds, download the `desktop-full-windows` Actions artifact. It is not a release.
-CI also uploads per-platform Java self-check JSON. MSI and ZIP checksums differ between builds;
-compare with the manifest from the same build.
+For branch builds, download the `desktop-full-windows` or `java-cli-swing` Actions artifact.
+The Java artifact comes from the Ubuntu / JDK 11 matrix entry and preserves Maven's four JAR
+names and the sibling `lib/` directory. Run `sha256sum -c SHA256SUMS.txt` in the extracted
+directory to verify it. CI also uploads per-platform Java self-check JSON. These artifacts
+are not a release. Compare checksums with the manifest from the same build.
 
 ## Release assets
 

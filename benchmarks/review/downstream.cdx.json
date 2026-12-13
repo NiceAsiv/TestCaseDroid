@@ -1,0 +1,8 @@
+{
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.5",
+  "version": 1,
+  "components": [
+    {"type": "library", "group": "example", "name": "ratio-lib", "version": "1.2"}
+  ]
+}

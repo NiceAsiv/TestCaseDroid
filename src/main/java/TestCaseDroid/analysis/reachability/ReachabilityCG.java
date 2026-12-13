@@ -38,6 +38,59 @@ public class ReachabilityCG {
     private int maxPaths = 1000;
     private boolean includeLibraryMethods;
     private boolean includeConstructors;
+    // A boundary is not a new call edge or evidence that the target was reached.
+    private final java.util.Set<String> boundaries = new java.util.LinkedHashSet<>();
+    @Getter(lombok.AccessLevel.NONE)
+    private final java.util.Set<SootMethod> inspected = new java.util.HashSet<>();
+
+    public List<String> getBoundaries() { return List.copyOf(boundaries); }
+
+    // Keep the original scope unchanged. Check whether an omitted initializer has an
+    // application-only continuation in this graph before recommending a broader query.
+    private boolean relevantInitializer(java.util.Set<SootMethod> omitted, String signature) {
+        if (omitted.isEmpty() || maxDepth < 1) return false;
+        SootMethod target = Scene.v().grabMethod(signature);
+        if (target == null) return false;
+        var visited = new java.util.HashSet<SootMethod>();
+        var queue = new ArrayDeque<SootMethod>();
+        visited.add(target);
+        queue.add(target);
+        int edgeBudget = 4096;
+        for (int depth = 0; depth < maxDepth && !queue.isEmpty(); depth++) {
+            for (int n = queue.size(); n > 0; n--) {
+                var incoming = callGraph.edgesInto(queue.removeFirst());
+                while (incoming.hasNext()) {
+                    if (--edgeBudget < 0) return false;
+                    SootMethod caller = incoming.next().src();
+                    if (caller == null || !caller.getDeclaringClass().isApplicationClass()) continue;
+                    if (omitted.contains(caller)) return true;
+                    if (visited.add(caller)) queue.addLast(caller);
+                }
+            }
+        }
+        return false;
+    }
+
+    private void inspectBoundary(SootMethod method) {
+        if (!method.getDeclaringClass().isApplicationClass() || !method.hasActiveBody()) return;
+        for (var unit : method.getActiveBody().getUnits()) {
+            if (!(unit instanceof soot.jimple.Stmt)) continue;
+            var stmt = (soot.jimple.Stmt)unit;
+            if (!stmt.containsInvokeExpr()) continue;
+            var ref = stmt.getInvokeExpr().getMethodRef();
+            String owner = ref.getDeclaringClass().getName(), name = ref.getName();
+            if (owner.equals("java.lang.reflect.Proxy") && name.equals("newProxyInstance"))
+                boundaries.add("DYNAMIC_PROXY");
+            if (owner.equals("java.lang.reflect.Method") && name.equals("invoke")
+                    || owner.equals("java.lang.reflect.Constructor") && name.equals("newInstance")
+                    || owner.equals("java.lang.Class") && (name.equals("newInstance") || name.equals("forName")))
+                boundaries.add("REFLECTION");
+            if (owner.equals("java.lang.Thread") && name.equals("start")
+                    || owner.equals("java.lang.Runtime") && name.equals("addShutdownHook"))
+                boundaries.add("JVM_CALLBACK");
+        }
+    }
+
 
     public ReachabilityCG(String entryClass, String targetMethodSig, String sourceMethodSig) {
         this(entryClass, targetMethodSig, sourceMethodSig, null);
@@ -118,6 +171,9 @@ public class ReachabilityCG {
     public List<MethodContext> analyzeCallGraph(MethodContext source, MethodContext target) {
         validateBounds();
         budget.reset();
+        boundaries.clear();
+        inspected.clear();
+        var omitted = new java.util.HashSet<SootMethod>();
         SootMethod sourceMethod = Scene.v().getMethod(source.getMethodSignature());
         String targetSignature = target.getMethodSignature();
 
@@ -132,8 +188,12 @@ public class ReachabilityCG {
                 results.add(toMethodContext(current.path));
                 continue;
             }
+            if (results.isEmpty()) inspected.add(currentMethod);
             for (SootMethod callee : calleesOf(currentMethod)) {
                 if (!callee.getSignature().equals(targetSignature) && !isEligible(callee)) {
+                    if (!includeConstructors && callee.getDeclaringClass().isApplicationClass()
+                            && (callee.isConstructor() || callee.isStaticInitializer()))
+                        omitted.add(callee);
                     continue;
                 }
                 if (!current.contains(callee) && budget.enqueue(current.edgeCount() + 1, maxDepth)) {
@@ -144,6 +204,11 @@ public class ReachabilityCG {
         if (!worklist.isEmpty()) {
             budget.pathsLimited();
         }
+        if (results.isEmpty()) {
+            if (relevantInitializer(omitted, targetSignature)) boundaries.add("FILTERED_INITIALIZER");
+            inspected.stream().sorted(Comparator.comparing(SootMethod::getSignature)).forEach(this::inspectBoundary);
+        }
+        inspected.clear();
         return results;
     }
 

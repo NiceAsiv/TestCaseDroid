@@ -17,7 +17,7 @@ java -jar target/TestCaseDroid-1.5.0-cli-all.jar --path target/ratio-demo.jar --
   --sbom benchmarks/review/inventory.cdx.json --reachOutput target/review-skipped.json
 ```
 
-在 Desktop Full 中打开 `ratio-demo.jar`，选择 `skipped()` 为起点、`ratio(int,boolean)` 为目标，进入「可达性 → CG 调用链」，选择整数除零和行号 14，添加上面两份证据文件后搜索。将起点与覆盖报告同时改成 `normal()` 和 `normal.xml` 比较。附加文件不进入 AI 复核输入；导出仍可能含代码常量和内部组件名。
+在 Desktop Full 中打开 `ratio-demo.jar`，选择 `skipped()` 为起点、`ratio(int,boolean)` 为目标，进入「可达性 → CG 调用链」，选择整数除零和行号 14，添加上面两份证据文件后搜索。将起点与覆盖报告同时改成 `normal()` 和 `normal.xml` 比较。原始附件不进入 AI 复核输入；存疑时仅额外发送状态摘要；导出仍可能含代码常量和内部组件名。
 
 | 入口 / JaCoCo 报告 | 静态方法可达 | 静态已知条件 | 测试中方法有覆盖 | 第 14 行执行 / 未执行指令 |
 | --- | --- | --- | --- | --- |
@@ -25,6 +25,25 @@ java -jar target/TestCaseDroid-1.5.0-cli-all.jar --path target/ratio-demo.jar --
 | skipped / [skipped.xml](skipped.xml) | 是 | 除数非零 | 是 | 0 / 4 |
 
 两个报告来自同一 [RatioDemo.java](RatioDemo.java) 的两次运行（JDK 11、JaCoCo 0.8.6，分别不传参数和传入 `skip`，去掉机器会话标识并增加换行）。[示例清单](inventory.cdx.json) 为人工构造的 CycloneDX 兼容样例，不是厂商实测报告，也未对接商业服务。
+
+## 单次调用记录
+
+Desktop Full 打开单个 JAR 后，在 CG 页选择「选择调用记录」，或在 CLI 追加 `--runtimeDependent --invocation target/invocation.json`。本例将起点换成 `normal()`。下面是合成的格式示例，不是实测数据：
+
+```json
+{
+  "schema": "testcasedroid.invocation/1",
+  "jarSha256": "替换为当前 JAR 的 64 位十六进制 SHA-256",
+  "methods": [
+    "<example.RatioDemo: int normal()>",
+    "<example.RatioDemo: int ratio(int,boolean)>"
+  ]
+}
+```
+
+用 `(Get-FileHash target/ratio-demo.jar -Algorithm SHA256).Hash` 取摘要。已有记录须来自同一次调用的连续栈片段，按入口到目标排序，2–256 帧，UTF-8 JSON，最大 1 MiB。不要提供实参、请求体或个人信息。只支持这三个字段。程序不采集运行时数据、不鉴别来源真实性、不把聚合覆盖拼成调用链。
+
+`CHAIN_MATCH` 表示所报完整方法序列与某一候选路径一致；`UNMODELED_CHAIN` 表示同端点但序列不在结果中，可能存在分析范围或记录差异；`BUILD_MISMATCH` 或 `OTHER_ENDPOINTS` 应先更换证据。只匹配一条路径不会替其他路径解除复核。对照前后可导出 JSON 查看 `triage.gaps`，不需要联网。
 
 ## 证据规则
 

@@ -29,6 +29,7 @@ public final class BenchmarkCenter {
         report.put("engine", engine());
         report.put("evidence", evidence());
         report.put("agent", agent());
+        report.put("jcg", jcg());
         report.put("elapsedMs", (System.nanoTime() - start) / 1_000_000L);
         report.put("passed", List.of("engine", "evidence", "agent").stream()
                 .allMatch(k -> report.getJSONObject(k).getIntValue("failed") == 0));
@@ -148,6 +149,65 @@ public final class BenchmarkCenter {
             case "GUARDED": return "EXCLUDED_ON_PATHS";
             default: return "INVALID";
         }
+    }
+
+    /** Cohort replay, not a new Soot run. Missing paths are research results, not installation failures. */
+    static JSONObject jcg() throws IOException {
+        var cases = new ArrayList<JSONObject>();
+        var ids = new HashSet<String>();
+        var unique = new HashSet<String>();
+        int positives=0, negatives=0, before=0, after=0, fp=0, warned=0, noisy=0, skipped=0;
+        for (String line : lines("jcg/results.jsonl")) {
+            var row = JSON.parseObject(line);
+            String id=row.getString("case"), target=row.getString("target");
+            ids.add(id);
+            if (!unique.add(id+" "+target)) throw new IOException("Duplicate JCG target");
+            String a=row.getString("default"), b=row.getString("expanded");
+            boolean positive="YES".equals(row.get("expected"));
+            boolean hint=row.getJSONArray("defaultBoundaries")!=null && !row.getJSONArray("defaultBoundaries").isEmpty();
+            String note = "";
+            if (Set.of("EXTERNAL","AMBIGUOUS").contains(a)) { skipped++; note=a; }
+            else {
+                if (positive) {
+                    positives++;
+                    if ("REACHABLE".equals(a)) before++;
+                    else if (hint) warned++;
+                    if ("REACHABLE".equals(b)) after++;
+                } else {
+                    negatives++;
+                    if ("REACHABLE".equals(b)) fp++;
+                    if (hint) noisy++;
+                }
+                note = a+" → "+b;
+                if (hint) note += " · "+row.getJSONArray("defaultBoundaries").toJSONString();
+            }
+            boolean valid = Set.of("YES","NO").contains(row.get("expected"));
+            for (var key : List.of("default","expanded")) {
+                String value = row.getString(key);
+                var chain = row.getJSONArray(key+"Witness");
+                if ("REACHABLE".equals(value)) {
+                    valid &= chain!=null && chain.size()>=2 && row.get("source").equals(chain.get(0))
+                            && target.equals(chain.get(chain.size()-1));
+                } else valid &= chain==null && Set.of("AMBIGUOUS","EXTERNAL","NO_PATH_IN_SCOPE","INCONCLUSIVE").contains(value);
+            }
+            var item = JSONObject.of("name",row.getString("family")+" · "+id+" · "+target,
+                    "expected",positive?"REACHABLE":"NO_PATH_IN_SCOPE");
+            cases.add(item);
+            item.put("actual",note);
+            item.put("pass",valid && (positive ? "REACHABLE".equals(b) : "NO_PATH_IN_SCOPE".equals(b)));
+        }
+        var out=suite("JCG · archived main-to-target comparison",cases);
+        out.put("positives",positives);
+        out.put("controls",negatives);
+        out.put("before",before);
+        out.put("after",after);
+        out.put("falsePositives",fp);
+        out.put("flaggedMisses",warned);
+        out.put("flaggedControls",noisy);
+        out.put("skipped",skipped);
+        out.put("examples",ids.size());
+        out.put("diagnosticOnly",true);
+        return out;
     }
 
     static JSONObject agent() throws IOException {

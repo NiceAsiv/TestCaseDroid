@@ -40,6 +40,15 @@ export interface Path {
   summary: string
 }
 export interface Evidence {
+  downstreamSha256?: string
+  triage: {
+    route: 'STATIC_ONLY' | 'AGENT_REVIEW'
+    gaps: string[]
+    boundaries?: string[]
+    preferredPath: number
+    advisory?: string
+    runtimeDependent: boolean
+  }
   reviewEvidence?: {
     jarSha256: string
     component?: {
@@ -50,6 +59,7 @@ export interface Evidence {
       componentCount: number
       sbomSha256: string
     }
+    invocation?: { status: string; frameCount: number; matchingPaths?: number[]; reportSha256: string }
     coverage?: {
       status: string
       line: number
@@ -84,7 +94,9 @@ declare global {
   interface Window {
     studio: {
       query<T>(request: Record<string, unknown>): Promise<T>
-      open(kind: 'jar' | 'dir' | 'sbom' | 'jacoco'): Promise<string | undefined>
+      open(
+        kind: 'jar' | 'dir' | 'sbom' | 'jacoco' | 'invocation' | 'advisoryFile' | 'caseSbom',
+      ): Promise<string | undefined>
       stop(): Promise<void>
       save(type: string, data: string): Promise<boolean>
     }

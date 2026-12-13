@@ -29,9 +29,11 @@ import {
   Sun,
   Moon,
   Settings2,
+  ShieldCheck,
   ListChecks,
   FlaskConical,
 } from '@lucide/vue'
+import AdvisoryPanel from './AdvisoryPanel.vue'
 import BenchmarkPanel, { type BenchReport } from './BenchmarkPanel.vue'
 import GraphCanvas from './GraphCanvas.vue'
 import { short, owner, type Graph, type Evidence, type Klass, type Example, type Flow } from './types'
@@ -54,6 +56,24 @@ const method = ref(''),
   selected = ref(''),
   algorithm = ref('CHA'),
   mode = ref('CG')
+const cve = ref('')
+const runtimeDependent = ref(false)
+const validCve = computed(() => !cve.value.trim() || /^CVE-\d{4}-\d{4,16}$/i.test(cve.value.trim()))
+const gapLabels: Record<string, string> = {
+  FILTER_SCOPE: '初始化过程被过滤，可扩大范围复核',
+  DYNAMIC_PROXY: '动态代理',
+  REFLECTION: '反射',
+  JVM_CALLBACK: 'JVM 回调',
+  TRACE_SCOPE: '调用记录的构建或端点不匹配',
+  TRACE_OUTSIDE_GRAPH: '记录中的方法序列未出现在静态结果中',
+  SEARCH_LIMIT: '搜索触及上限，范围不完整',
+  DYNAMIC_DISPATCH: '运行时绑定待核对，需要部署配置或同一次调用记录',
+  COMPONENT_IDENTITY: '组件身份待核实',
+  COVERAGE_MAPPING: '覆盖报告无法可靠映射',
+  COVERAGE_WITHOUT_PATH: '目标行有覆盖，但当前起点未找到路径',
+  UNRESOLVED_CONDITION: '存在无法判定的路径条件',
+  MISSING_CONDITION: '仅有方法路径，缺少公告适用条件',
+}
 const condition = ref(''),
   siteLine = ref<number | string>('')
 const validLine = computed(
@@ -109,10 +129,14 @@ const graphSource = ref(''),
   graphAlgorithm = ref(''),
   graphLevel = ref('METHOD'),
   expanded = ref<string[]>([])
+const packetGaps = computed<string[]>(() =>
+  packet.value ? (JSON.parse(packet.value).investigation?.gaps ?? []) : [],
+)
 const bench = shallowRef<BenchReport>()
 const tabs = [
   ['graph', '关系图', GitFork],
   ['reach', '可达性', Route],
+  ['case', 'CVE 复核', ShieldCheck],
   ['flow', '数据流', FileCode2],
   ['report', '报告', FileJson],
   ['ai', 'AI 复核', Bot],
@@ -130,11 +154,16 @@ const visible = computed(() => {
 })
 const node = computed(() => graph.value?.nodes.find((n) => n.id === selected.value))
 const witness = computed(() => result.value?.paths[index.value - 1])
-const attachments = ref({ sbom: '', jacoco: '' })
+const attachments = ref({ sbom: '', jacoco: '', invocation: '' })
 const canAttach = computed(() => preset.value < 0 && /\.jar$/i.test(workspace.value))
 const component = computed(() => result.value?.reviewEvidence?.component)
+const invocation = computed(() => result.value?.reviewEvidence?.invocation)
 const coverage = computed(() => result.value?.reviewEvidence?.coverage)
 const reviewLabels: Record<string, string> = {
+  CHAIN_MATCH: '与静态路径一致',
+  OTHER_ENDPOINTS: '起点或目标不同',
+  BUILD_MISMATCH: '构建摘要不符',
+  UNMODELED_CHAIN: '静态结果中无此链',
   HASH_MATCH: 'SHA-256 一致',
   COORDINATE_ONLY: '仅坐标一致',
   HASH_MISMATCH: '哈希不符',
@@ -154,11 +183,11 @@ const reviewLabels: Record<string, string> = {
   NO_DEBUG_MAPPING: '缺少调试信息',
   CLASS_MISMATCH: '类名不一致',
 }
-function detach(kind: 'sbom' | 'jacoco') {
+function detach(kind: 'sbom' | 'jacoco' | 'invocation') {
   attachments.value[kind] = ''
   resetEvidence()
 }
-async function attach(kind: 'sbom' | 'jacoco') {
+async function attach(kind: 'sbom' | 'jacoco' | 'invocation') {
   await run('选择证据', async () => {
     const file = await api.open(kind)
     if (file) {
@@ -199,6 +228,7 @@ function resetEvidence() {
     graphType.value = 'cg'
   }
 }
+watch([cve, runtimeDependent], resetEvidence, { flush: 'sync' })
 watch(index, () => {
   packet.value = ''
   answer.value = ''
@@ -283,7 +313,9 @@ async function loadExample(i: number) {
   })
 }
 function resetWorkspace() {
-  attachments.value = { sbom: '', jacoco: '' }
+  cve.value = ''
+  runtimeDependent.value = false
+  attachments.value = { sbom: '', jacoco: '', invocation: '' }
   graph.value = undefined
   flow.value = undefined
   report.value = undefined
@@ -335,6 +367,10 @@ async function project() {
     report.value = undefined
   })
 }
+async function includeInitialization() {
+  constructors.value = true
+  await run('包含初始化后重查', search)
+}
 async function search() {
   resetEvidence()
   const site =
@@ -342,6 +378,7 @@ async function search() {
   const files =
     mode.value === 'CG' && canAttach.value
       ? {
+          invocation: !!attachments.value.invocation,
           sbom: !!attachments.value.sbom,
           jacoco: !!condition.value && !!attachments.value.jacoco,
         }
@@ -350,11 +387,13 @@ async function search() {
     ...config(),
     ...site,
     ...files,
+    cve: cve.value.trim(),
+    runtimeDependent: runtimeDependent.value,
     op: 'reach',
   })
   result.value = JSON.parse(r.report)
   revision.value = r.revision
-  index.value = result.value?.paths.length ? 1 : 0
+  index.value = result.value?.triage.preferredPath ?? 0
 }
 async function inspect() {
   tab.value = 'ai'
@@ -451,7 +490,8 @@ const canRun = computed(() =>
     : tab.value === 'report'
       ? graphType.value === 'cg' && !!graph.value
       : tab.value === 'reach'
-        ? !!target.value &&
+        ? validCve.value &&
+          !!target.value &&
           (!!source.value || mode.value === 'UNKNOWN_SOURCE') &&
           (!condition.value || validLine.value)
         : !!source.value,
@@ -466,9 +506,9 @@ async function stop() {
 }
 onMounted(async () => {
   await run('启动引擎', async () => {
-    const init = await api.query<{ examples: Example[]; java: string }>({ op: 'init' })
+    const init = await api.query<{ examples: Example[]; java: string; runtime: string }>({ op: 'init' })
     examples.value = init.examples
-    java.value = init.java
+    java.value = init.java + ' · ' + init.runtime
   })
   if (examples.value.length) await loadExample(0)
 })
@@ -543,7 +583,7 @@ onMounted(async () => {
           >
           <div v-if="settings" class="checks">
             <label><input type="checkbox" v-model="libraries" />CG 包含库方法</label>
-            <label><input type="checkbox" v-model="constructors" />包含构造方法</label>
+            <label><input type="checkbox" v-model="constructors" />包含构造方法和静态初始化</label>
             <label><input type="checkbox" v-model="exceptions" />CFG 异常边</label>
           </div>
           <div class="pair">
@@ -569,10 +609,23 @@ onMounted(async () => {
           </button>
           <div class="grow" />
           <button class="stop" v-if="busy" @click="stop" title="终止引擎并关闭工作区"><Square />停止</button>
-          <button class="run" v-else-if="tab !== 'ai'" :disabled="!canRun" @click="action">
+          <button class="run" v-else-if="tab !== 'ai' && tab !== 'case'" :disabled="!canRun" @click="action">
             <Play />{{ actionLabel }}
           </button>
         </nav>
+        <AdvisoryPanel
+          :key="workspace"
+          v-show="tab === 'case'"
+          v-model:cve="cve"
+          v-model:model="model"
+          :busy="!!busy"
+          :workspace="preset >= 0 ? '' : workspace"
+          :result="result"
+          :revision="revision"
+          :run="run"
+          @reach="tab = 'reach'"
+          @save="save('json', $event)"
+        />
         <div class="error" v-if="error">
           <CircleAlert />{{ error }}<button @click="error = ''"><X /></button>
         </div>
@@ -663,6 +716,17 @@ onMounted(async () => {
               <Download />导出 JSON
             </button>
           </fieldset>
+          <fieldset class="tools triage-config" :disabled="!!busy">
+            <label title="仅作复核编号，请根据已核实公告指定目标和条件"
+              >公告
+              <input aria-label="公告编号" v-model="cve" maxlength="25" placeholder="CVE-YYYY-NNNN（可选）"
+            /></label>
+            <label><input type="checkbox" v-model="runtimeDependent" />依赖运行时绑定</label>
+            <small v-if="!validCve" class="dead">格式：CVE-年份-至少四位数字</small>
+            <small v-else>{{
+              cve.trim() ? '仅作复核编号，未核验受影响版本' : '如反射、注入或按配置选择实现'
+            }}</small>
+          </fieldset>
           <fieldset v-if="mode === 'CG'" class="tools" :disabled="!!busy">
             已知条件
             <select v-model="condition" aria-label="已知条件">
@@ -697,6 +761,15 @@ onMounted(async () => {
             <button v-if="attachments.jacoco" aria-label="移除 JaCoCo" @click="detach('jacoco')">
               <X />
             </button>
+            <button
+              :title="attachments.invocation || '导入一条已有的脱敏调用链 JSON'"
+              @click="attach('invocation')"
+            >
+              <Route />{{ attachments.invocation || '选择调用记录' }}
+            </button>
+            <button v-if="attachments.invocation" aria-label="移除调用记录" @click="detach('invocation')">
+              <X />
+            </button>
           </fieldset>
           <template v-if="result">
             <section v-if="result.reviewEvidence" class="review-strip">
@@ -719,6 +792,16 @@ onMounted(async () => {
                   {{ coverage.missedInstructions }} 条指令</small
                 >
               </div>
+              <div v-if="invocation" :title="invocation.reportSha256">
+                <Route />调用记录
+                <b :class="{ dead: invocation.status !== 'CHAIN_MATCH' }">{{
+                  reviewLabels[invocation.status]
+                }}</b>
+                <span v-if="invocation.matchingPaths?.length"
+                  >路径 #{{ invocation.matchingPaths.join('、#') }}</span
+                >
+                <small>{{ invocation.frameCount }} 帧 · 自报记录，不验证参数或触发条件</small>
+              </div>
               <small :title="result.reviewEvidence.jarSha256"
                 >JAR SHA-256 · {{ result.reviewEvidence.jarSha256.slice(0, 16) }}…
                 <template v-if="coverage"> · XML 未绑定构建；行覆盖不能证明调用路径或条件成立。</template>
@@ -738,6 +821,28 @@ onMounted(async () => {
               <div class="grow" />
               <button :disabled="!!busy" @click="inspect"><Bot />复核证据</button>
             </div>
+            <section class="triage" :class="{ pending: result.triage.route === 'AGENT_REVIEW' }">
+              <template v-if="result.triage.route === 'AGENT_REVIEW'">
+                <Bot /><b>建议 Agent 复核</b>
+                <span>{{ result.triage.gaps.map((g) => gapLabels[g] || g).join(' · ') }}</span>
+                <span v-for="hint in result.triage.boundaries?.filter((b) => b !== 'FILTERED_INITIALIZER')" :key="hint">
+                  {{ gapLabels[hint] || hint }}
+                </span>
+                <button v-if="result.triage.gaps.includes('FILTER_SCOPE') && !constructors"
+                  :disabled="!!busy" @click="includeInitialization">包含初始化后重查</button>
+                <button
+                  v-if="index !== result.triage.preferredPath"
+                  :disabled="!!busy"
+                  @click="index = result.triage.preferredPath"
+                >
+                  定位 #{{ result.triage.preferredPath }}
+                </button>
+              </template>
+              <template v-else
+                ><Check /><b>静态结果</b
+                ><span>已回答当前范围内的查询，无需调用模型。未验证实际触发。</span></template
+              >
+            </section>
             <div class="rows">
               <button
                 v-for="p in result.paths"
@@ -835,7 +940,7 @@ onMounted(async () => {
           :busy="!!busy"
           @export="save('json', JSON.stringify(bench, null, 2))"
         />
-        <div v-else class="page">
+        <div v-else-if="tab === 'ai'" class="page">
           <fieldset class="tools" :disabled="!!busy">
             <Bot />mini-swe-agent
             <input v-model="model" class="grow" placeholder="支持工具调用的模型，例如 provider/model" />
@@ -854,6 +959,10 @@ onMounted(async () => {
               </div>
               <div class="trace">
                 <h3>复核建议 · 仅显示通过字段核验的结果</h3>
+                <p v-if="packetGaps.length" class="triage-hint">
+                  当前证据：{{ packetGaps.map((g) => gapLabels[g] || g).join(' · ') }}
+                </p>
+                <p v-else class="triage-hint">当前选中范围无待核对项，可直接使用静态结果。</p>
                 <pre>{{
                   answer ||
                   '需要配置 TCD_PYTHON、mini-swe-agent 2.4.6 和模型凭据。\n\n复核只允许查询当前证据，不提供终端或项目文件访问。'
@@ -873,7 +982,7 @@ onMounted(async () => {
     <footer>
       <Activity v-if="busy" class="pulse" /><Check v-else />{{ busy ? busy + '…' : status }}
       <div class="grow" />
-      Soot 4.7.1<i />Java {{ java }} · 内置<i />OPPO Sans 4.0
+      Soot 4.7.1<i />Java {{ java }}<i />OPPO Sans 4.0
     </footer>
   </div>
 </template>

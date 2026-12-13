@@ -4,8 +4,11 @@ import TestCaseDroid.analysis.dataflow.DataFlowAnalyzer;
 import TestCaseDroid.analysis.info.ClassInfoExtractor;
 import TestCaseDroid.analysis.info.SignatureSearch;
 import TestCaseDroid.analysis.info.WorkspaceScanner;
+import TestCaseDroid.analysis.evidence.AdvisoryCase;
+import TestCaseDroid.analysis.evidence.DownstreamReview;
 import TestCaseDroid.analysis.evidence.ReviewEvidence;
 import TestCaseDroid.agent.MiniSweAgent;
+import TestCaseDroid.analysis.evidence.ReviewTriage;
 import TestCaseDroid.analysis.reachability.ReachabilityReport;
 import TestCaseDroid.analysis.reachability.KnownSite;
 import TestCaseDroid.analysis.reachability.MethodContext;
@@ -81,6 +84,41 @@ public class TestCaseDroidApplication {
         String reportOutput = cmd.getOptionValue("reportOutput");
         Path sbom = cmd.hasOption("sbom") ? Path.of(cmd.getOptionValue("sbom")) : null;
         Path jacoco = cmd.hasOption("jacoco") ? Path.of(cmd.getOptionValue("jacoco")) : null;
+        Path invocation = cmd.hasOption("invocation") ? Path.of(cmd.getOptionValue("invocation")) : null;
+        if (cmd.hasOption("advisoryReport")) {
+            if (classPath == null || reachabilityType != null || cmd.hasOption("agent")
+                    || cmd.hasOption("requireJarHash") || invocation != null || jacoco != null || cmd.hasOption("reachOutput"))
+                throw new IllegalArgumentException("Use --advisoryReport with --path, --cve and optional --sbom, --advisoryFile, --staticEvidence, --agentIfNeeded");
+            try {
+                Path input = cmd.hasOption("advisoryFile") ? Path.of(cmd.getOptionValue("advisoryFile")) : null;
+                Path output = Path.of(cmd.getOptionValue("advisoryReport")).toAbsolutePath();
+                if (Files.exists(output)) throw new IllegalArgumentException("Choose a new output file");
+                var report = AdvisoryCase.open(cmd.getOptionValue("cve"), Path.of(classPath), sbom, input);
+                var selected = cmd.hasOption("staticEvidence")
+                        ? DownstreamReview.read(Path.of(cmd.getOptionValue("staticEvidence"))) : null;
+                DownstreamReview.prepare(report, selected);
+                Files.createDirectories(output.getParent());
+                Files.writeString(output, report.toJSONString(com.alibaba.fastjson2.JSONWriter.Feature.PrettyFormat),
+                        java.nio.file.StandardOpenOption.CREATE_NEW);
+                System.out.println("Downstream: " + report.getString("downstream") + "  " + report.getString("cve")
+                        + "  " + report.getString("status") + "  " + report.getString("evidenceLevel") + "  " + output);
+                if (cmd.hasOption("agentIfNeeded") && "REVIEW_REQUIRED".equals(report.getString("status"))) {
+                    try {
+                        String model = cmd.getOptionValue("agentModel", System.getenv("MSWEA_MODEL_NAME"));
+                        System.out.println(MiniSweAgent.review(model, report.getJSONObject("tools").toJSONString(), true));
+                    } catch (InterruptedException interrupted) {
+                        Thread.currentThread().interrupt();
+                        throw new IllegalStateException("Agent interrupted");
+                    } catch (IOException | IllegalArgumentException ex) {
+                        System.err.println("Agent review incomplete. Advisory report unchanged.");
+                        System.exit(4);
+                    }
+                }
+            } catch (IOException ex) { throw new java.io.UncheckedIOException(ex); }
+            return;
+        }
+        if (cmd.hasOption("advisoryFile") || cmd.hasOption("staticEvidence"))
+            throw new IllegalArgumentException("--advisoryFile and --staticEvidence need --advisoryReport");
         boolean requireHash = cmd.hasOption("requireJarHash");
         if (requireHash && sbom == null) throw new IllegalArgumentException("--requireJarHash needs --sbom");
         KnownSite site = null;
@@ -90,13 +128,13 @@ public class TestCaseDroidApplication {
             site = new KnownSite(integerOption(cmd, "siteLine", -1), cmd.getOptionValue("siteCondition"));
         }
 
-        if (sbom != null || jacoco != null) {
+        if (sbom != null || jacoco != null || invocation != null) {
             if (classPath == null || !"cg".equalsIgnoreCase(reachabilityType) || !cmd.hasOption("reachOutput")
                     || sourceMethodSig == null || targetMethodSig == null || jacoco != null && site == null)
                 throw new IllegalArgumentException("Evidence requires --path JAR, --reachability cg, source, target, "
                         + "--reachOutput and, for --jacoco, --siteLine and --siteCondition");
             Path output = Path.of(cmd.getOptionValue("reachOutput"));
-            for (Path input : new Path[]{Path.of(classPath), sbom, jacoco}) {
+            for (Path input : new Path[]{Path.of(classPath), sbom, jacoco, invocation}) {
                 if (input != null && Files.exists(output)) {
                     try {
                         if (Files.isSameFile(input, output)) throw new IllegalArgumentException("Output would overwrite an input");
@@ -104,8 +142,14 @@ public class TestCaseDroidApplication {
                 }
             }
         }
-        if (reachabilityType == null && (cmd.hasOption("agent") || cmd.hasOption("reachOutput"))) {
-            throw new IllegalArgumentException("--agent and --reachOutput require --reachability");
+        boolean conditional = cmd.hasOption("agentIfNeeded");
+        boolean runtime = cmd.hasOption("runtimeDependent");
+        String advisory = ReviewTriage.advisory(cmd.getOptionValue("cve"));
+        if (conditional && cmd.hasOption("agent"))
+            throw new IllegalArgumentException("Choose either --agentIfNeeded or --agent");
+        if (reachabilityType == null && (conditional || runtime || !advisory.isEmpty()
+                || cmd.hasOption("agent") || cmd.hasOption("reachOutput"))) {
+            throw new IllegalArgumentException("Review flags require --reachability");
         }
         if (classPath == null) {
             System.out.println("Error: The path is not specified.");
@@ -251,7 +295,9 @@ public class TestCaseDroidApplication {
             boolean statementMode = mode == UnifiedReachabilityAnalyzer.Mode.CFG
                     || mode == UnifiedReachabilityAnalyzer.Mode.ICFG;
             String originalHash = null;
-            if (sbom != null || jacoco != null) {
+            boolean bindJar = !advisory.isEmpty() && cmd.hasOption("reachOutput") && Files.isRegularFile(Path.of(classPath))
+                    && classPath.toLowerCase(java.util.Locale.ROOT).endsWith(".jar");
+            if (bindJar || sbom != null || jacoco != null || invocation != null) {
                 try { originalHash = ReviewEvidence.fingerprint(Path.of(classPath)); }
                 catch (IOException ex) { throw new java.io.UncheckedIOException(ex); }
             }
@@ -276,26 +322,43 @@ public class TestCaseDroidApplication {
                 }
             }
             try {
+                ReviewEvidence review = originalHash == null ? null :
+                        ReviewEvidence.collect(Path.of(classPath), originalHash, sbom, jacoco, invocation, result);
+                var triage = new ReviewTriage(result, review, advisory, runtime);
+                System.out.println("Triage: " + triage.summary().get("route") + " gaps=" + triage.summary().get("gaps")
+                        + "  trigger=NOT_TESTED");
                 if (cmd.hasOption("reachOutput")) {
                     Path output = Paths.get(cmd.getOptionValue("reachOutput")).toAbsolutePath();
                     Files.createDirectories(output.getParent());
-                    ReviewEvidence review = originalHash == null ? null :
-                            ReviewEvidence.collect(Path.of(classPath), originalHash, sbom, jacoco, result);
-                    Files.writeString(output, ReachabilityReport.json(result, review));
+                    if (Files.exists(output) && Files.isSameFile(output, Path.of(classPath)))
+                        throw new IllegalArgumentException("Output would overwrite project JAR");
+                    Files.writeString(output, ReachabilityReport.json(result, review, triage));
                     System.out.println("Evidence: " + output);
                     if (sbom != null) System.out.println("SBOM: " + review.getComponent().get("status"));
                     if (jacoco != null) System.out.println("JaCoCo: " + review.getCoverage().get("status"));
+                    if (invocation != null) System.out.println("Invocation: " + review.getInvocation().get("status"));
                     if (requireHash && !review.hashMatched()) {
                         System.err.println("Policy failed: expected one matching SHA-256 in the SBOM");
                         System.exit(2);
                         return;
                     }
                 }
-                if (cmd.hasOption("agent")) {
-                    int index = integerOption(cmd, "agentPath", result.isReachable() ? 1 : 0);
-                    String evidence = ReachabilityReport.agentInput(result, index);
+                if (cmd.hasOption("agent") || conditional && triage.needsAgent()) {
+                    int index = integerOption(cmd, "agentPath", conditional ? triage.preferredPath() : result.isReachable() ? 1 : 0);
+                    String evidence = ReachabilityReport.agentInput(result, index, triage);
+                    if (conditional && triage.forPath(index).isEmpty()) {
+                        System.out.println("Selected path has no pending review; model skipped.");
+                        return;
+                    }
                     String model = cmd.getOptionValue("agentModel", System.getenv("MSWEA_MODEL_NAME"));
-                    System.out.println(MiniSweAgent.review(model, evidence, true));
+                    try {
+                        System.out.println(MiniSweAgent.review(model, evidence, true));
+                    } catch (IOException | IllegalArgumentException ex) {
+                        String message = ex instanceof IllegalArgumentException ? ex.getMessage()
+                                : "Check TCD_PYTHON, mini-swe-agent and model service settings.";
+                        System.err.println("Agent review incomplete. Static result unchanged. " + message);
+                        System.exit(4);
+                    }
                 }
             } catch (InterruptedException ex) {
                 Thread.currentThread().interrupt();
@@ -405,6 +468,13 @@ public class TestCaseDroidApplication {
         options.addOption(new Option(null, "siteLine", true, "known source line in the target method (CG)"));
         options.addOption(new Option(null, "siteCondition", true, "known operand condition: NULL or ZERO (CG)"));
         options.addOption(new Option(null, "agent", false, "send one path to mini-swe-agent for review"));
+        options.addOption(new Option(null, "invocation", true, "one redacted stack segment (JSON), requires JAR + cg + reachOutput"));
+        options.addOption(new Option(null, "agentIfNeeded", false, "authorize one model review only on uncertain results"));
+        options.addOption(new Option(null, "runtimeDependent", false, "flag known dynamic binding / missing runtime evidence"));
+        options.addOption(new Option(null, "advisoryReport", true, "downstream inventory vs reviewed Maven advisory (online unless --advisoryFile)"));
+        options.addOption(new Option(null, "staticEvidence", true, "existing CG report for the same downstream JAR and CVE"));
+        options.addOption(new Option(null, "advisoryFile", true, "offline GitHub advisory array, no network"));
+        options.addOption(new Option(null, "cve", true, "CVE for --advisoryReport; label only for static queries"));
         options.addOption(new Option(null, "agentModel", true, "LiteLLM provider/model (or MSWEA_MODEL_NAME)"));
         options.addOption(new Option(null, "agentPath", true, "1-based witness index to share (default 1)"));
         options.addOption(new Option(null, "maxNodes", true,

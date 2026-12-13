@@ -1,0 +1,53 @@
+{
+  "schema": "testcasedroid.reachability/1",
+  "status": "REACHABLE",
+  "limits": [
+    "DEPTH",
+    "STATES"
+  ],
+  "mode": "CG",
+  "algorithm": "CHA",
+  "entryClass": "org.apache.solr.logging.LogWatcher",
+  "source": "<org.apache.solr.logging.LogWatcher: org.apache.solr.common.SolrDocumentList getHistory(long,java.util.concurrent.atomic.AtomicBoolean)>",
+  "target": "<org.apache.solr.logging.log4j2.Log4j2Watcher: long getTimestamp(org.apache.logging.log4j.core.LogEvent)>",
+  "maxDepth": 3,
+  "maxPaths": 5,
+  "maxStates": 50000,
+  "includeLibraries": false,
+  "includeConstructors": false,
+  "pathCount": 1,
+  "interpretation": "Static paths only. No proof of external input, exploitability or safety.",
+  "triage": {
+    "runtimeDependent": true,
+    "component": "NOT_SUPPLIED",
+    "lineCoverage": "NOT_SUPPLIED",
+    "invocation": "NOT_SUPPLIED",
+    "runtimePath": "NOT_VERIFIED",
+    "trigger": "NOT_TESTED",
+    "route": "AGENT_REVIEW",
+    "gaps": [
+      "SEARCH_LIMIT",
+      "DYNAMIC_DISPATCH"
+    ],
+    "preferredPath": 1
+  },
+  "paths": [
+    {
+      "argumentOrigins": [
+        "UNKNOWN"
+      ],
+      "hopCount": 2,
+      "index": 1,
+      "methodSignatures": [
+        "<org.apache.solr.logging.LogWatcher: org.apache.solr.common.SolrDocumentList getHistory(long,java.util.concurrent.atomic.AtomicBoolean)>",
+        "<org.apache.solr.logging.log4j2.Log4j2Watcher: long getTimestamp(java.lang.Object)>",
+        "<org.apache.solr.logging.log4j2.Log4j2Watcher: long getTimestamp(org.apache.logging.log4j.core.LogEvent)>"
+      ],
+      "statementTrace": [
+        "[1] [L91] ts = virtualinvoke this.<org.apache.solr.logging.LogWatcher: long getTimestamp(java.lang.Object)>(e)",
+        "[2] [L45] $stack3 = virtualinvoke this.<org.apache.solr.logging.log4j2.Log4j2Watcher: long getTimestamp(org.apache.logging.log4j.core.LogEvent)>($stack2)"
+      ],
+      "summary": "LogWatcher.getHistory(long, AtomicBoolean) -> Log4j2Watcher.getTimestamp(Object) -> getTimestamp(LogEvent)"
+    }
+  ]
+}

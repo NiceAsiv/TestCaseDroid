@@ -127,7 +127,7 @@ jobs:
 
           for ROOT in "$CLI_ROOT" "$GUI_ROOT"
           do
-            cp README.md LICENSE "$ROOT/"
+            cp README.md README.zh-CN.md LICENSE "$ROOT/"
             cp -R README.assets "$ROOT/"
           done
           chmod +x "$CLI_ROOT/bin/testcasedroid" \

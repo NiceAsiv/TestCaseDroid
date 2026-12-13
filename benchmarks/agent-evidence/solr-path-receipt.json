@@ -1,0 +1,29 @@
+{
+  "modelRequested": "openai/deepseek-v4.1-flash",
+  "subject": "ordinary timestamp dispatch (not a CVE method)",
+  "completedUtc": "2026-12-12T18:26:02.1984611Z",
+  "evidenceSha256": "8A26FC15BD0801FA29BE1E7459840D6F8C1F3C07AC489D9065A0E5ED55F41B13",
+  "javaReview": [
+    "REACHABLE  limits=[DEPTH, STATES]  target=<org.apache.solr.logging.log4j2.Log4j2Watcher: long getTimestamp(org.apache.logging.log4j.core.LogEvent)>",
+    "Found 1 paths",
+    "Path 1:",
+    "<org.apache.solr.logging.LogWatcher: org.apache.solr.common.SolrDocumentList getHistory(long,java.util.concurrent.atomic.AtomicBoolean)> -> <org.apache.solr.logging.log4j2.Log4j2Watcher: long getTimestamp(java.lang.Object)> -> <org.apache.solr.logging.log4j2.Log4j2Watcher: long getTimestamp(org.apache.logging.log4j.core.LogEvent)>",
+    "Argument origins: [UNKNOWN]",
+    "Triage: AGENT_REVIEW gaps=[SEARCH_LIMIT, DYNAMIC_DISPATCH]  trigger=NOT_TESTED",
+    "已核对证据字段 · #1 · REACHABLE",
+    "优先核对：SEARCH_LIMIT",
+    "  <org.apache.solr.logging.LogWatcher: org.apache.solr.common.SolrDocumentList getHistory(long,java.util.concurrent.atomic.AtomicBoolean)>",
+    "  <org.apache.solr.logging.log4j2.Log4j2Watcher: long getTimestamp(java.lang.Object)>",
+    "  <org.apache.solr.logging.log4j2.Log4j2Watcher: long getTimestamp(org.apache.logging.log4j.core.LogEvent)>",
+    "引用行：[91, 45]",
+    "已知条件：NOT_CHECKED",
+    "存在搜索上限或省略：true",
+    "未验证触发条件；不能据此判定安全或可利用。",
+    "",
+    "复核建议：",
+    "- 核对搜索上限和省略的语句",
+    "- 核对同一构建、同一次调用的脱敏链路记录，不能用行覆盖代替",
+    "",
+    "已调用 Java 工具：scope → methods → trace → investigation"
+  ]
+}

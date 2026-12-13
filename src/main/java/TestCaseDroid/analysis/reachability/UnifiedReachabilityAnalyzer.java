@@ -141,7 +141,7 @@ public final class UnifiedReachabilityAnalyzer {
                     return new ReachabilityResult(mode, resolvedSource, resolvedTarget,
                             callGraphAlgorithm == null ? "CHA" : callGraphAlgorithm.toUpperCase(Locale.ROOT),
                             cg.getPaths(), (System.nanoTime() - startNanos) / 1_000_000L, effectiveClass,
-                            maxDepth, maxPaths, cg.getLimits(), libraries, constructors, site);
+                            maxDepth, maxPaths, cg.getLimits(), libraries, constructors, site, cg.getBoundaries());
                 } finally {
                     // Paths are detached. Release Soot ZIP handles before clients replace the JAR on Windows.
                     soot.SourceLocator.v().invalidateCaches();
@@ -247,7 +247,7 @@ public final class UnifiedReachabilityAnalyzer {
                 witnessPaths,
                 durationMs, effectiveClass, maxDepth, maxPaths,
                 budget.limits().stream().map(Enum::name).collect(Collectors.toList()),
-                false, false, null);
+                false, false, null, List.of());
     }
 
     /** Query the current, already configured Soot scene, e.g. for a fixed benchmark cohort. */
@@ -303,7 +303,7 @@ public final class UnifiedReachabilityAnalyzer {
         return new ReachabilityResult(Mode.CG, resolvedSource, resolvedTarget, algorithm, witnessPaths,
                 (System.nanoTime() - start) / 1_000_000L, DataFlowAnalyzer.extractClassFromSignature(resolvedSource),
                 maxDepth, maxPaths, budget.limits().stream().map(Enum::name).collect(Collectors.toList()),
-                libraries, constructors, site);
+                libraries, constructors, site, cg.getBoundaries());
     }
 
     private static void ensureMethodClassLoaded(String signature) {
@@ -392,6 +392,7 @@ public final class UnifiedReachabilityAnalyzer {
         private final boolean includeLibraries;
         private final boolean includeConstructors;
         private final KnownSite knownSite;
+        private final List<String> boundaries;
 
         public String getStatus() {
             return isReachable() ? "REACHABLE" : limits.isEmpty() ? "NO_PATH_IN_SCOPE" : "INCONCLUSIVE";
@@ -404,13 +405,15 @@ public final class UnifiedReachabilityAnalyzer {
                                   List<WitnessPath> paths,
                                   long durationMs) {
             this(mode, sourceMethodSignature, targetMethodSignature, algorithm, paths, durationMs,
-                    null, -1, -1, List.of(), false, false, null);
+                    null, -1, -1, List.of(), false, false, null, List.of());
         }
 
         private ReachabilityResult(Mode mode, String sourceMethodSignature, String targetMethodSignature,
                                    String algorithm, List<WitnessPath> paths, long durationMs, String entryClass,
                                    int maxDepth, int maxPaths, List<String> limits,
-                                   boolean includeLibraries, boolean includeConstructors, KnownSite site) {
+                                   boolean includeLibraries, boolean includeConstructors, KnownSite site,
+                                   List<String> boundaries) {
+            this.boundaries = List.copyOf(boundaries);
             this.knownSite = site;
             this.entryClass = entryClass;
             this.maxDepth = maxDepth;

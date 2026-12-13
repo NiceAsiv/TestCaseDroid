@@ -13,28 +13,11 @@ final class ComponentEvidence {
     private static final Pattern PURL = Pattern.compile("pkg:maven/([A-Za-z0-9_.+-]+)/([A-Za-z0-9_.+-]+)@([A-Za-z0-9_.+-]+)");
 
     static Map<String, Object> check(JarFile jar, String hash, byte[] bytes) throws IOException {
-        var context = JSONFactory.createReadContext(JSONReader.Feature.DuplicateKeyValueAsArray);
-        context.setMaxLevel(64);
-        JSONObject root = JSON.parseObject(bytes, JSONObject.class, context);
-        if (root == null || !"CycloneDX".equals(root.get("bomFormat")) ||
-                !Set.of("1.3", "1.4", "1.5", "1.6", "1.7").contains(field(root, "specVersion")))
-            throw new IllegalArgumentException("Expected CycloneDX JSON 1.3–1.7");
-        List<JSONObject> components = new ArrayList<>();
-        if (root.containsKey("metadata")) {
-            var meta = obj(root.get("metadata"));
-            if (meta.containsKey("component")) components.add(obj(meta.get("component")));
-        }
-        children(root, "components", components);
+        var root = inventory(bytes);
+        List<JSONObject> components = entries(root);
         Set<String> embedded = coordinates(jar);
         List<JSONObject> exact = new ArrayList<>(), same = new ArrayList<>();
-        Set<String> refs = new HashSet<>();
-        for (int i = 0; i < components.size(); i++) {
-            var c = components.get(i);
-            children(c, "components", components);
-            String ref = field(c, "bom-ref");
-            if (!ref.isEmpty() && !refs.add(ref))
-                throw new IllegalArgumentException("Duplicate CycloneDX bom-ref");
-            if (field(c, "name").isBlank()) throw new IllegalArgumentException("Missing component name");
+        for (var c : components) {
             String sha = sha256(c);
             if (sha.equalsIgnoreCase(hash)) exact.add(c);
             if (embedded.contains(gav(c))) same.add(c);
@@ -59,6 +42,45 @@ final class ComponentEvidence {
         out.put("status", status);
         return out;
     }
+
+    private static JSONObject inventory(byte[] bytes) {
+        var context = JSONFactory.createReadContext(JSONReader.Feature.DuplicateKeyValueAsArray);
+        context.setMaxLevel(64);
+        JSONObject root = JSON.parseObject(bytes, JSONObject.class, context);
+        if (root == null || !"CycloneDX".equals(root.get("bomFormat")) ||
+                !Set.of("1.3", "1.4", "1.5", "1.6", "1.7").contains(field(root, "specVersion")))
+            throw new IllegalArgumentException("Expected CycloneDX JSON 1.3–1.7");
+        return root;
+    }
+
+    private static List<JSONObject> entries(JSONObject root) {
+        List<JSONObject> components = new ArrayList<>();
+        if (root.containsKey("metadata")) {
+            var meta = obj(root.get("metadata"));
+            if (meta.containsKey("component")) components.add(obj(meta.get("component")));
+        }
+        children(root, "components", components);
+        Set<String> refs = new HashSet<>();
+        for (int i = 0; i < components.size(); i++) {
+            var c = components.get(i);
+            children(c, "components", components);
+            String ref = field(c, "bom-ref");
+            if (!ref.isEmpty() && !refs.add(ref))
+                throw new IllegalArgumentException("Duplicate CycloneDX bom-ref");
+            if (field(c, "name").isBlank()) throw new IllegalArgumentException("Missing component name");
+        }
+        return components;
+    }
+
+    static Set<String> mavenInventory(byte[] data) {
+        Set<String> out = new TreeSet<>();
+        for (var c : entries(inventory(data))) {
+            String value = gav(c);
+            if (value.matches("[A-Za-z0-9_.+-]+:[A-Za-z0-9_.+-]+:[A-Za-z0-9_.+-]+")) out.add(value);
+        }
+        return out;
+    }
+
     private static String sha256(JSONObject comp) {
         List<JSONObject> hashes = new ArrayList<>();
         children(comp, "hashes", hashes);
@@ -73,7 +95,7 @@ final class ComponentEvidence {
         return sha;
     }
 
-    private static Set<String> coordinates(JarFile jar) throws IOException {
+    static Set<String> coordinates(JarFile jar) throws IOException {
         Set<String> found = new TreeSet<>();
         var files = jar.entries();
         int count = 0;

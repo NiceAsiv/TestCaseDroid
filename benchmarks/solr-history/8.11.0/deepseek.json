@@ -1,0 +1,48 @@
+{
+  "provider": "CloudRouter",
+  "modelRequested": "openai/deepseek-v4.1-flash",
+  "downstream": "org.apache.solr:solr-core:8.11.0",
+  "jarSha256": "1d4e5d702a6ff1814295a22c59e1fb17d334e5598315f8d593d9073460e2c028",
+  "scope": "Recorded CLI observations after local Java validation. Not provider attestations or raw model completions. Evidence hashes refer to original CLI files before JSON reformatting.",
+  "advisoryReview": {
+    "cve": "CVE-2021-44228",
+    "checkedAt": "2026-12-12T18:06:17.893822600Z",
+    "originalEvidenceSha256": "36B57EE7B5530C548873DD886BC9F278E6C0B4E4D9DE81861B178F452C7E630F",
+    "status": "REVIEW_REQUIRED",
+    "linkage": "NO_QUERY",
+    "gaps": [
+      "FUNCTION",
+      "DOWNSTREAM"
+    ],
+    "trigger": "NOT_TESTED",
+    "javaReview": [
+      "优先核对：FUNCTION",
+      "请由维护方确认受影响方法及完整签名，不能凭方法名推断。",
+      "不代表已验证漏洞触发或已证明安全。",
+      "已调用 Java 工具：advisory → downstream → static_evidence → runtime_evidence"
+    ]
+  },
+  "timestampReview": {
+    "subject": "ordinary timestamp dispatch (not a CVE method)",
+    "completedUtc": "2026-12-12T18:08:34.6062700Z",
+    "originalEvidenceSha256": "8A26FC15BD0801FA29BE1E7459840D6F8C1F3C07AC489D9065A0E5ED55F41B13",
+    "javaReview": [
+      "已核对证据字段 · #1 · REACHABLE",
+      "优先核对：SEARCH_LIMIT",
+      "  <org.apache.solr.logging.LogWatcher: org.apache.solr.common.SolrDocumentList getHistory(long,java.util.concurrent.atomic.AtomicBoolean)>",
+      "  <org.apache.solr.logging.log4j2.Log4j2Watcher: long getTimestamp(java.lang.Object)>",
+      "  <org.apache.solr.logging.log4j2.Log4j2Watcher: long getTimestamp(org.apache.logging.log4j.core.LogEvent)>",
+      "引用行：[91, 45]",
+      "已知条件：NOT_CHECKED",
+      "存在搜索上限或省略：true",
+      "未验证触发条件；不能据此判定安全或可利用。",
+      "",
+      "复核建议：",
+      "- 核对搜索上限和省略的语句",
+      "- 核对该运行环境实际生效的实现绑定和配置",
+      "- 保留人工复核",
+      "",
+      "已调用 Java 工具：scope → methods → trace → investigation"
+    ]
+  }
+}

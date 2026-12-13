@@ -1,0 +1,18 @@
+[
+  {
+    "cve_id": "CVE-2099-0001",
+    "ghsa_id": "GHSA-test-demo-0001",
+    "type": "reviewed",
+    "summary": "Synthetic offline integration fixture, not a real advisory",
+    "withdrawn_at": null,
+    "severity": "unknown",
+    "vulnerabilities": [
+      {
+        "package": {"ecosystem": "maven", "name": "example:ratio-lib"},
+        "vulnerable_version_range": ">= 1.0, < 2.0",
+        "first_patched_version": "2.0",
+        "vulnerable_functions": ["<example.RatioDemo: int ratio(int,boolean)>"]
+      }
+    ]
+  }
+]

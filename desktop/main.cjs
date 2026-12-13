@@ -9,6 +9,8 @@ const page = pathToFileURL(path.join(__dirname, 'dist/index.html')).href
 const operations = new Set([
   'init',
   'benchmark',
+  'advisory',
+  'reviewCase',
   'scan',
   'cg',
   'project',
@@ -27,7 +29,7 @@ const attachments = new Map()
 function interrupt(error = '分析已中止，请重新打开工作区') {
   const child = worker
   worker = undefined
-  if (child && pending?.op === 'review') child.stdin.end()
+  if (child && ['review', 'reviewCase'].includes(pending?.op)) child.stdin.end()
   else if (child) child.kill()
   if (pending) pending.reject(new Error(error))
   pending = undefined
@@ -35,14 +37,19 @@ function interrupt(error = '分析已中止，请重新打开工作区') {
 
 function launch() {
   const root = process.resourcesPath
+  const sourceRun = !app.isPackaged && process.argv.includes('--tcd-source-test')
+  const localTarget = path.resolve(__dirname, '../target')
   const child = spawn(
-    path.join(root, 'runtime/bin/java.exe'),
+    sourceRun ? 'java' : path.join(root, 'runtime/bin/java.exe'),
     [
       '-Dfile.encoding=UTF-8',
+      '-Djava.net.useSystemProxies=true',
       '-Djava.awt.headless=true',
       '-Xmx2g',
       '-cp',
-      path.join(root, 'engine.jar'),
+      sourceRun
+        ? [path.join(localTarget, 'classes'), path.join(localTarget, 'lib', '*')].join(path.delimiter)
+        : path.join(root, 'engine.jar'),
       'TestCaseDroid.visualization.DesktopBridge',
     ],
     { windowsHide: true, cwd: app.getPath('userData') },
@@ -60,7 +67,10 @@ function launch() {
     try {
       const reply = JSON.parse(line)
       if (reply.error !== undefined) pending.reject(new Error(reply.error))
-      else pending.resolve(reply.data)
+      else {
+        if (pending.op === 'init') reply.data.runtime = sourceRun ? '本机' : '内置'
+        pending.resolve(reply.data)
+      }
       pending = undefined
     } catch {
       interrupt('无法解析分析结果，请重新打开工作区')
@@ -113,8 +123,19 @@ function request(params) {
     if (!chosen) throw new Error('请先选择项目')
     q.path = chosen
   }
+  if (op === 'advisory') {
+    q.cve = params.cve
+    q.useQuery = params.useQuery === true
+    for (const kind of ['caseSbom', 'advisoryFile']) {
+      if (!params[kind]) continue
+      if (!attachments.has(kind)) throw new Error('请重新选择文件')
+      q[kind === 'caseSbom' ? 'sbom' : kind] = attachments.get(kind)
+    }
+  }
   if (op === 'reach') {
-    for (const kind of ['sbom', 'jacoco']) {
+    q.cve = params.cve
+    q.runtimeDependent = params.runtimeDependent === true
+    for (const kind of ['sbom', 'jacoco', 'invocation']) {
       if (!params[kind]) continue
       if (!attachments.has(kind)) throw new Error('请重新选择证据文件')
       q[kind] = attachments.get(kind)
@@ -159,11 +180,27 @@ app.whenReady().then(async () => {
   win.webContents.on('will-navigate', (e) => e.preventDefault())
   win.webContents.session.setPermissionRequestHandler((_wc, _permission, cb) => cb(false))
   listen('open', async (kind) => {
-    if (kind === 'jacoco' || kind === 'sbom') {
+    if (
+      kind === 'jacoco' ||
+      kind === 'sbom' ||
+      kind === 'invocation' ||
+      kind === 'advisoryFile' ||
+      kind === 'caseSbom'
+    ) {
       const filters =
         kind === 'jacoco'
           ? [{ name: 'JaCoCo XML', extensions: ['xml'] }]
-          : [{ name: 'CycloneDX JSON', extensions: ['json'] }]
+          : [
+              {
+                name:
+                  kind === 'sbom' || kind === 'caseSbom'
+                    ? 'CycloneDX JSON'
+                    : kind === 'advisoryFile'
+                      ? 'GitHub Advisory JSON'
+                      : 'Invocation JSON',
+                extensions: ['json'],
+              },
+            ]
       const pick = await dialog.showOpenDialog(win, { properties: ['openFile'], filters })
       if (pick.canceled) return
       const file = pick.filePaths[0]

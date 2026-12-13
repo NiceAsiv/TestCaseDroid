@@ -1,33 +1,362 @@
 # TestCaseDroid
 
-TestCaseDroid 用 [Soot 4.7.1](https://github.com/soot-oss/soot) 分析编译后的 Java 类和 JAR。可以在 IDEA 风格的 Desktop Full 或 Swing 工作台中浏览调用图、定位已知目标方法、检查参数来源，也可以用 CLI 导出分层报告或单次查询的 JSON 证据。静态分析可离线运行，AI 复核按需启用。
+**English** · [简体中文](./README.zh-CN.md)
 
-## Desktop Full · Windows x64
+TestCaseDroid analyzes compiled Java classes and JARs with [Soot 4.7.1](https://github.com/soot-oss/soot). It helps reviewers assess whether a known vulnerability in a dependency is relevant to a downstream application.
 
-在 [GitHub Actions → CI](https://github.com/NiceAsiv/TestCaseDroid/actions/workflows/ci.yml) 打开对应提交的成功构建，登录后下载并解压 **desktop-full-windows** 工件。打版本标签后也会在 [Releases](https://github.com/NiceAsiv/TestCaseDroid/releases) 提供独立下载。
+A version match raises two distinct questions: **Can an application entry point reach the affected method? If so, do the values passed along that path satisfy a necessary condition at the relevant operation?** TestCaseDroid reports static paths, site conditions, component identity, and observations from a particular run separately. Even a path with a matching condition does not establish that a deployment triggered the vulnerability.
 
-- **安装版**：运行 `TestCaseDroid-1.5.0-desktop-full-win-x64.msi`（管理员权限），从开始菜单启动 TestCaseDroid。在 Windows「已安装的应用」中卸载。升级时关闭程序再安装较高版本；同版本的不同 CI 构建先卸载再安装，或使用 ZIP。
-- **便携版**：完整解压 `TestCaseDroid-1.5.0-desktop-full-win-x64.zip`，运行 `TestCaseDroid.exe`，保留 DLL、`resources` 和 `locales`。
-- **校验**：用 PowerShell `Get-FileHash .\*.msi -Algorithm SHA256` 与同次构建的 `SHA256SUMS.txt` 对照。MSI 未做 Authenticode 签名，哈希校验不等于发布者身份验证。
+Static analysis runs offline. An optional agent can prioritize missing evidence. It neither constructs call edges nor changes the static findings.
 
-包内已有 Electron、Vue 界面、Java 21 运行时、Soot 和 OPPO Sans 4.0。常规分析不需要系统 Java、Node.js、Python 或 Graphviz。可选的 [AI 复核](#可选的-ai-复核) 仍需单独配置 Python、mini-swe-agent 与模型服务。
+[Quick start](#quick-start) · [Methods](#methods) · [Downstream review](#downstream-review) · [Evaluation](#evaluation) · [Optional AI review](#optional-ai-review) · [Desktop interfaces](#desktop-interfaces) · [CLI reference](#cli-reference)
 
-![Desktop Full：菱形调用图中第二条路径高亮](./README.assets/desktop-path.png)
+![Desktop Full showing the second path through a diamond-shaped call graph](./README.assets/desktop-path.png)
 
-1. 首次启动自动打开「菱形调用图」。进入「可达性」点击「搜索路径」，选中第 2 条，点击「图中定位」查看带编号的四个方法。
-2. 从顶栏切到「参数来源与常量」，对比常量与入口参数两种传参路径。选择一行，点击「复核证据」查看将发送的 JSON。只有点击「发送证据并复核」才请求模型。
-3. 自己的项目先编译，点击「打开目录」选择编译目录，或「打开 JAR」选择归档。单击树中的方法设为起点；点击左下方的目标方法框后，再从树中选择目标。停止分析会结束 Java 进程并关闭当前工作区。
-4. 在「关系图」中选择调用图粒度，或切到 CFG、基本块 CFG、ICFG。节点搜索框中按 Enter 可循环定位，滚轮缩放、拖动画布，右下角可导出 SVG。切换粒度复用调用图快照。工作台限制单次 CG / ICFG 提取最多 1,500 个节点，画布与 SVG 最多显示 300 个节点和 650 条边。需要更多上下文可用 CLI 的 `--reportOutput`。
-5. 在「数据流」分析当前起点方法。在「报告」中按调用图快照生成摘要、标准或详细报告，导出 JSON 或 Markdown。
-6. 复核已知问题时，在「可达性 → CG 调用链」选择空引用或整数除零，并填写目标方法内的源码行号。界面分别显示方法是否可达和每条路径的条件证据。
+*Figure 1. One of three paths between the selected methods. Numbers indicate call order along the highlighted path.*
 
-![Desktop Full：对照常量和入口参数](./README.assets/desktop-reach.png)
+## Quick start
 
-[查看递归图浅色主题](./README.assets/desktop-light.png) · [查看 AI 复核前的证据预览](./README.assets/desktop-review.png)
+This guide describes the development tree, versioned `1.5.0` in [Maven](./pom.xml) and the [desktop manifest](./desktop/package.json). Run the examples from the repository root in the indicated shell.
 
-### 从源码构建 Desktop Full
+| Distribution | Which instructions to use |
+| --- | --- |
+| [Java CI builds](https://github.com/NiceAsiv/TestCaseDroid/actions/workflows/ci.yml) | Extract `java-cli-swing` for all four JARs, the shared `lib/` directory, and SHA-256 checksums. Extract to `target/` to use the launch commands below. The built-in bytecode examples also need `target/classes` from a source build. |
+| [GitHub Releases](https://github.com/NiceAsiv/TestCaseDroid/releases) | For the CLI and Swing builds of [v1.4.0](https://github.com/NiceAsiv/TestCaseDroid/releases/tag/v1.4.0), use the [versioned README](https://github.com/NiceAsiv/TestCaseDroid/blob/v1.4.0/README.md). Some options below require newer source. |
+| [Windows CI builds](https://github.com/NiceAsiv/TestCaseDroid/actions/workflows/ci.yml) | The `desktop-full-windows` artifact for a given commit contains the [Desktop Full](#desktop-full) MSI, ZIP, and checksums. CI artifacts expire and are distinct from tagged releases. |
+| Source checkout | To reproduce advisory linking, JCG comparisons, or agent experiments, build from the same revision and record its commit ID. Different builds may share a version number. |
 
-构建机需要 Windows x64、JDK 21、Maven、Node.js 24 或更新版本和 7-Zip（`7z` 在 PATH 上）。`DESKTOP_JDK` 或 `JAVA_HOME` 应指向 JDK 21 根目录。从干净的源码目录执行：
+### Build and test
+
+The CLI and Swing require JDK 11 or later. Maven 3.8+ is recommended. [CI](./.github/workflows/ci.yml) runs `mvn clean verify` on Windows and Ubuntu with JDKs 11 and 17. JUnit 5 tests require neither Python nor model credentials. Graphviz is optional: without it, DOT output and Swing's built-in PNG export remain available.
+
+```bash
+mvn clean package
+java -jar target/TestCaseDroid-1.5.0-cli-all.jar --help
+```
+
+Maven runs the tests and produces the following files. The second command lists the CLI options. Use `mvn clean test` to run the tests without packaging.
+
+```text
+target/
+├── TestCaseDroid-1.5.0.jar           # CLI, external dependencies
+├── TestCaseDroid-1.5.0-cli-all.jar   # CLI, bundled Java dependencies
+├── TestCaseDroid-1.5.0-gui.jar       # Swing, external dependencies
+├── TestCaseDroid-1.5.0-gui-all.jar   # Swing, bundled Java dependencies
+└── lib/                              # Shared by the two thin JARs
+```
+
+Keep `lib/` next to each thin JAR. The `-all.jar` files do not include a Java runtime, Graphviz, Python, or a model service. The [release workflow](./.github/workflows/release.yml) renames the thin CLI JAR to `TestCaseDroid-<version>-cli.jar` and packages the external libraries as `TestCaseDroid-<version>-dependencies.zip`. See the [artifact inventory](./RELEASING.md).
+
+### Reproduce a multi-path query
+
+Query the built-in [CallGraphExamples](./src/main/java/TestCaseDroid/test/callgraph/CallGraphExamples.java) fixture for simple paths from `diamondEntry()` to `diamondSink()`.
+
+```bash
+java -jar target/TestCaseDroid-1.5.0-cli-all.jar \
+  --path target/classes \
+  --reachability cg \
+  --sourceMethodSig "TestCaseDroid.test.callgraph.CallGraphExamples#diamondEntry()" \
+  --targetMethodSig "TestCaseDroid.test.callgraph.CallGraphExamples#diamondSink()"
+```
+
+Expected output: `REACHABLE`, `limits=[]`, and `Found 3 paths`. Two branches converge at `shared()`; the third reaches the target through `direct()`. This example tests whether the search preserves distinct paths that share a suffix.
+
+<details>
+<summary>CLI output and call graph</summary>
+
+![CLI output listing three paths](./README.assets/cli-three-paths.png)
+
+![Two branches converge at shared while a third goes through direct](./README.assets/callgraph-diamond.png)
+
+</details>
+
+## Methods
+
+### Call graphs and bounded search
+
+For a given classpath, set of entry points, and dispatch algorithm, let *G = (V, E)* be a call graph (CG). Its vertices represent methods and its directed edges represent possible calls. For source *s* and target *t*, a CG query enumerates simple paths from *s* to *t* within a search budget. Branch predicates, dispatch choices, and runtime bindings can prevent a sequence of graph edges from occurring in a single execution.
+
+| Algorithm | Basis for resolving candidate callees |
+| --- | --- |
+| CHA (default) | Class hierarchy and method signatures |
+| RTA | Types instantiated in reachable code |
+| VTA | Type propagation between variables |
+| Spark | Points-to sets for receiver objects |
+
+For instance entry points or reference parameters, the [Soot configuration](./src/main/java/TestCaseDroid/config/SootConfig.java) can synthesize allocation sites. These objects are modeling assumptions. To compare algorithms, hold the artifact, classpath, entry points, library and initializer settings, and search budget constant.
+
+Interpret the query's `status` together with `limits`:
+
+| `status` | Interpretation |
+| --- | --- |
+| `REACHABLE` | At least one static path was found. Nonempty `limits` indicate that other paths may be missing. |
+| `NO_PATH_IN_SCOPE` | No path was found in the modeled scope, and no budget limit was reached. This does not exclude paths outside that scope. |
+| `INCONCLUSIVE` | A budget limit was reached before the search found a path. |
+
+The [search budget](./src/main/java/TestCaseDroid/analysis/reachability/SearchBudget.java) tracks depth (`DEPTH`), path count (`PATHS`), and queued states (`STATES`, maximum 50,000). An empty CG result may flag filtered initializers, reflection, dynamic proxies, or JVM callbacks. These diagnostics do not create edges. Repeat the query with `--includeConstructors` to isolate the effect of initializer filtering.
+
+### Candidate entries and argument origins
+
+When only the target is known, `unknown` traverses application calls backward to find `main` or methods with no other application callers. An isolated non-main target is not itself a candidate. The workbench can extend the search to the entire workspace. The `bicfg` mode also follows callers backward; it does not solve a general backward data-flow problem.
+
+```bash
+java -jar target/TestCaseDroid-1.5.0-cli-all.jar \
+  --path target/classes \
+  --entryClass TestCaseDroid.test.callgraph.StaticAnalysisFixtures \
+  --reachability unknown --maxDepth 2 --maxPaths 10 \
+  --reachOutput sootOutput/evidence.json \
+  --targetMethodSig "TestCaseDroid.test.callgraph.StaticAnalysisFixtures#dangerSqlSink(java.lang.String)"
+```
+
+Compare `methodSignatures`, `statementTrace`, and `argumentOrigins` across the two paths in `sootOutput/evidence.json`. The `scheduledJobEntry` path supplies a constant (`CONSTANT`); `httpControllerEntry` forwards its first parameter (`ENTRY_PARAMETER[0]`) through `serviceDispatch`.
+
+Origin tracking follows unambiguous argument passing, local assignments, and casts. Multiple possible definitions or complex transformations yield `UNKNOWN`. An entry parameter need not be externally controlled. Interprocedural control-flow graph (ICFG) queries retain statement traces without inferring argument origins.
+
+### Conditions at a known site
+
+For a CG query, provide both `--siteLine` and `--siteCondition`. The bytecode must retain line numbers that correspond to the source revision under review. Two conditions are supported:
+
+- `NULL`: the receiver of an instance call or the array reference in a length operation is null.
+- `ZERO`: the divisor of an `int` division or remainder operation is zero.
+
+The [site checker](./src/main/java/TestCaseDroid/analysis/reachability/KnownSite.java) records each decision in `paths[].siteCheck` and aggregates the results as follows:
+
+| `siteStatus` | Interpretation |
+| --- | --- |
+| `MATCH` | At least one path has static evidence consistent with the specified condition. |
+| `EXCLUDED_ON_PATHS` | The search found paths and was not truncated. Every returned path excludes the condition. |
+| `INCONCLUSIVE` | No match was found, and at least one path was unresolved or the search was truncated. |
+| `NO_PATH_IN_SCOPE` | The search found no path to the method and was not truncated. |
+
+In the [Juliet example](./benchmarks/juliet/README.md#单条复核), a guard prevents the operation at line 73 from executing along the displayed path. The method is `REACHABLE`, yet the condition is `EXCLUDED_ON_PATHS`. Compare the [matching condition at line 28](./README.assets/desktop-juliet.png).
+
+![Juliet query in which a guard excludes the operation at line 73](./README.assets/desktop-guard.png)
+
+*Figure 2. Reaching a method and satisfying the condition at a particular statement are separate findings.*
+
+## Downstream review
+
+### Version comparison and method linkage
+
+The [Apache Solr and Log4j Core case study](./benchmarks/solr-history/README.md) compares two historical releases. Both contain an ordinary cross-component call that reads an event timestamp. Only one dependency version falls within the recorded range for CVE-2021-44228. The advisory snapshot lacks an affected-method signature for this comparison, so the timestamp call cannot serve as a path to an affected method.
+
+| Downstream release | Log4j Core | Version comparison | Advisory report |
+| --- | --- | --- | --- |
+| Solr 8.11.0 | 2.14.1 | In range; affected method not mapped | [`REVIEW_REQUIRED`](./benchmarks/solr-history/8.11.0/review.json) |
+| Solr 8.11.1 | 2.16.0 | Outside the listed range | [`NO_IN_RANGE_CANDIDATE`](./benchmarks/solr-history/8.11.1/review.json) |
+
+Replay the version comparison offline with the bundled software bill of materials (SBOM) and advisory snapshot. This command does not require downloading or running Solr. The linked reports were archived from release JARs; replaying the inventory directory does not reproduce their JAR identity fields.
+
+```powershell
+java -jar target/TestCaseDroid-1.5.0-cli-all.jar --path benchmarks/solr-history/8.11.0 `
+  --cve CVE-2021-44228 --sbom benchmarks/solr-history/8.11.0/dependencies.cdx.json `
+  --advisoryFile benchmarks/solr-history/reviewed-subset.json --advisoryReport target/solr-review.json
+```
+
+Replace both occurrences of `8.11.0` with `8.11.1` and choose a new output filename for the second run. Neither query supplies method evidence, so both current reports have `evidenceLevel: NO_LINK` and `trigger: NOT_TESTED`. The archived reports predate the `evidenceLevel` field.
+
+In Desktop Full, open the **downstream application**, select **CVE review** (CVE 复核), enter the identifier, and select a CycloneDX JSON file. Choose an offline snapshot or query GitHub. In an ordinary reachability query, the CVE identifier is only a label.
+
+1. **Check the inventory.** The tool reads embedded Maven metadata and supplied CycloneDX coordinates, not build scripts. Directories require an inventory. Only simple numeric versions and comparison expressions are supported. Ambiguous or unparseable versions remain open questions.
+2. **Save a static query.** On the same downstream JAR, specify a known source and target with `--reachability cg --cve <id> --reachOutput <query.json>`. A CVE identifier alone does not determine an affected method.
+3. **Link the evidence.** Add `--staticEvidence <query.json>` to the advisory command, or rerun the comparison in Desktop Full. The [linkage rules](./src/main/java/TestCaseDroid/analysis/evidence/DownstreamReview.java) require the same CVE and downstream JAR SHA-256, unambiguous version evidence, and an exact match between the full Soot signature in an applicable advisory and the query target. These checks do not authenticate the report issuer, establish method ownership, or identify the artifact loaded at runtime.
+
+The advisory report's `status` describes the review, not the path search. `REVIEW_REQUIRED` identifies unresolved items in `gaps`. `SCOPED_EVIDENCE` means the evidence was linked under the current rules. `NO_IN_RANGE_CANDIDATE` applies only to the supplied inventory and ranges.
+
+| Advisory `evidenceLevel` | Supported conclusion |
+| --- | --- |
+| `NO_LINK` | The advisory has not been linked to a downstream method query. |
+| `NO_PATH_IN_SCOPE` / `INCONCLUSIVE` | The method was linked, but the search found no path in scope or was incomplete. |
+| `STATIC_PATH` | The linked method has a static path. |
+| `REPORTED_CHAIN` | A user-supplied record of one invocation agrees with a linked static path. |
+
+**Network access:** `--advisoryReport` requires a new output path. Without `--advisoryFile`, it sends the CVE and fixed filters to the [GitHub advisory API](https://docs.github.com/en/rest/security-advisories/global-advisories), not the project. Offline input is an array of GitHub-format advisories. The report records its digest without authenticating the source. Model access requires separate authorization.
+
+<details>
+<summary>Exact signature match using a fictional identifier and a controlled fixture</summary>
+
+![CVE review panel for the controlled example, not Solr](./README.assets/desktop-case.png)
+
+</details>
+
+<details>
+<summary>Historical Solr examples: ordinary timestamp call and offline advisory comparison</summary>
+
+![Static query for an ordinary Solr timestamp method, not a vulnerability path](./README.assets/desktop-solr-chain.png)
+
+![Solr 8.11.1 compared with the offline advisory snapshot](./README.assets/desktop-solr-case.png)
+
+</details>
+
+### Component identity and runtime observations
+
+For a single JAR, the CG query accepts the following evidence. Each source addresses a different question; none overrides a static path or site decision.
+
+| Evidence | What is compared | Limitation |
+| --- | --- | --- |
+| CycloneDX JSON | Coordinates and available SHA-256 values | Coordinates alone do not identify a build. |
+| JaCoCo XML | Method and line coverage for a known-site query | Method coverage does not imply execution of the line. Aggregate coverage does not establish a single invocation. |
+| [Single-invocation record](./benchmarks/review/README.md#单次调用记录) | Reported JAR digest, endpoints, and complete method sequence in one record | A matching sequence does not establish argument values or trigger conditions. |
+
+In the [controlled example](./benchmarks/review/README.md), a test enters the target method but returns before line 14. For reflection, dependency injection, or configuration-dependent dispatch, mark the query with `--runtimeDependent` and repeat it when an invocation record becomes available.
+
+![Component identity, site conditions, and line coverage displayed separately](./README.assets/desktop-evidence.png)
+
+*Figure 3. Three independent sources of evidence. See also the [single-invocation view](./README.assets/desktop-invocation.png) and [acceptance criteria](./docs/reachability-readiness.md).*
+
+## Evaluation
+
+The following experiments use archived results. They measure different outcomes over method pairs, site queries, and review tasks. Combining them into one accuracy figure would obscure those differences.
+
+### Experiment 1: Effect of initializer inclusion
+
+The [OPAL Judging Call Graphs (JCG) subset](./benchmarks/jcg/README.md) contains 61 Java microbenchmarks across eight topics. Projecting call-site annotations onto reachability from `main` yields 73 targets: 63 positives, seven negative controls, two ambiguous overloads, and one library target. The last three are unscored. This projection does not test direct edges at the annotated call sites and is not the original JCG metric.
+
+Both configurations use CHA, a maximum depth of 12, at most 50 paths per query, and no library traversal. Only traversal through constructors and static initializers varies.
+
+| Scope | Positives reached | Positives missed | Negative controls reached |
+| --- | ---: | ---: | ---: |
+| Initializers excluded (default) | 35/63 (55.6%) | 28/63 | 0/7 |
+| Initializers included | 46/63 (73.0%) | 17/63 | 0/7 |
+
+The broader scope recovered 11 positives, seven in the static-initialization group. Under the default configuration, boundary diagnostics flagged 27 of the 28 misses. A diagnostic does not count as a recovered path. See [per-query paths and diagnostics](./benchmarks/jcg/results.jsonl).
+
+![JCG comparison filtered to missed positives and unscored targets](./README.assets/desktop-jcg.png)
+
+*Figure 4. Default and initializer-inclusive queries on the same JCG targets.*
+
+### Experiment 2: Coverage of site-condition decisions
+
+The [NIST SARD Juliet Java 1.3 subset](./benchmarks/juliet/README.md) covers 71 groups from CWE-476 and CWE-369. Each group contributes one positive, two repaired variants, and one additional no-path control constructed for this study: 284 queries in total. The configuration uses CHA, depth 12, at most 100 paths per query, and no library or constructor traversal.
+
+| Variant | Method reached | Condition matched | Condition excluded | Unresolved |
+| --- | ---: | ---: | ---: | ---: |
+| Positive | 71 | 42 | 0 | 29 |
+| Repaired argument | 71 | 0 | 42 | 29 |
+| Added guard | 71 | 0 | 42 | 29 |
+| Total | 213 | 42 | 84 | 87 |
+
+All 142 repaired variants still had a method-level path. Among queries with paths, **126/213 (59.2%)** yielded a definite site decision: 42 matches and 84 exclusions. The remaining 87 involved unresolved array elements, fields, or container values. They are not negatives. The denominator excludes the 71 no-path controls. See [labels and decisions](./benchmarks/juliet/results.csv) and [raw evidence](./benchmarks/juliet/evidence.jsonl).
+
+### Experiment 3: Prioritizing evidence gaps
+
+[AgentEvidence](./benchmarks/agent-evidence/README.md) defines 28 offline protocol cases, each combining a build, an advisory, and a query. Separately, the table below summarizes archived requests for `deepseek-v4.1-flash` via CloudRouter. The outcome is agreement with a priority specified in advance by the evaluators. The baseline always chooses the first item.
+
+| Experiment | Tasks | Model agreement | First-item agreement |
+| --- | ---: | ---: | ---: |
+| [Initial comparison](./benchmarks/agent-evidence/deepseek-v2.jsonl) | 5 | 5/5 | 5/5 |
+| [Two candidates in reversed order](./benchmarks/agent-evidence/CONFLICTS.md) | 8 | 6/8 | 4/8 |
+
+Only one initial task offered more than one candidate. In the second experiment, four scenarios each appeared twice with the candidate order reversed. All eight submissions passed evidence-level validation, but the model selected the same priority in only two of four pairs. These observations are dependent, and there were no same-order repetitions. They establish neither a causal order effect nor a reliable model advantage. See the [request log](./benchmarks/agent-evidence/deepseek-conflicts.jsonl) and [parameter history](./benchmarks/agent-evidence/README.md#参数记录).
+
+### External validity and reproducibility
+
+Related code variants and microbenchmarks do not represent the dependency graphs or deployment configurations of production systems. Some component mappings and evidence conflicts were constructed for evaluation. Priorities were not independently assessed under blinded conditions. Record build digests, analysis settings, sample selection, and model parameters when reproducing these results. Passing the protocol checks does not measure real-world vulnerability detection.
+
+The [Commons IO version and entry-point comparison](./benchmarks/cve-2021-29425/README.md) holds a synthetic downstream program constant. The same entry reaches the designated API with versions 2.6 and 2.7; a different entry has no path in scope even with 2.6. These [three archived observations](./benchmarks/cve-2021-29425/evidence.json) distinguish version scope from reachability without testing a trigger.
+
+### Offline self-check
+
+In Desktop Full, select **Evaluation → Run** (评测 → 运行评测) to filter failures, compare expected and observed results, and export JSON. The CLI equivalent is:
+
+```powershell
+java -jar target/TestCaseDroid-1.5.0-cli-all.jar --benchmark target/selfcheck.json
+```
+
+| Suite | Procedure | Interpretation |
+| --- | --- | --- |
+| EngineBench | Builds a CHA graph and runs seven checks covering multiple paths, recursion, overloads, and search limits | Built-in fixtures only |
+| EvidenceBench | Compares 284 archived Juliet records and checks the record count | Checks consistency; does not rerun Juliet |
+| AgentBench | Runs 12 protocol checks including wrong-path references, invented lines, and omitted truncation | No model calls |
+| JCG | Replays 73 targets under two configurations | Excluded from the installation verdict |
+
+The report records the Java version, timestamp, elapsed time, and individual differences. A failure in any of the first three suites gives a nonzero exit code. In the current JCG archive, `failed: 20` comprises 17 positives still missed after including initializers and three unscored targets. Neither group affects the top-level `passed` field.
+
+## Optional AI review
+
+### Responsibilities and validation
+
+The static report's `triage` object records why a review may be useful and which path to inspect first. Search truncation, unresolved site conditions, build mismatches, or missing runtime bindings may warrant follow-up. The agent selects an existing evidence gap for review. It cannot add edges or declare that a vulnerability was triggered.
+
+The CLI, Swing, and Desktop Full use a single agent. The [Python adapter](./src/main/resources/agent/mini_swe_adapter.py) retains the [DefaultAgent loop](https://github.com/SWE-agent/mini-swe-agent/blob/main/docs/advanced/control_flow.md) from mini-swe-agent 2.4.6. The [Java host](./src/main/java/TestCaseDroid/agent/MiniSweAgent.java) manages the subprocess, timeouts, and validation. The two communicate through pipes, without a local HTTP server.
+
+| Task | Read-only tools | Scope |
+| --- | --- | --- |
+| Path review | `scope`, `methods`, `trace`, and optionally `investigation` | Query summary, one method sequence, argument origins, site check, and at most the last 48 statements. Summary only when no path was found. |
+| Advisory review | `advisory`, `downstream`, `static_evidence`, `runtime_evidence` | Advisory summary, component coordinates and versions, method linkage, path statistics, and runtime evidence status |
+
+[JavaReviewTools](./src/main/java/TestCaseDroid/agent/JavaReviewTools.java) creates an isolated session per review. `capabilities()` lists available tools and `execute(name)` returns one evidence group. The agent can call `submit_review` only after reading every required group. Java validates the submission with `finish(...)` and exposes the call order through `audit()`. No tool grants shell or project-file access.
+
+The [path validator](./src/main/java/TestCaseDroid/agent/ReviewGuard.java) checks the path index, method order, lines, conditions, search limits, and recommendation codes. Advisory review checks the evidence level and selected gap. Cross-path references, fabricated lines, and assertions of a verified trigger are rejected (`INVALID_REVIEW`). Java renders accepted findings from local templates. Validation checks consistency with the selected evidence, not completeness or optimality.
+
+### Configuration and data handling
+
+Install [mini-swe-agent 2.4.6](https://pypi.org/project/mini-swe-agent/2.4.6/) with Python 3.10+. Set the credential environment variable required by your provider in the same PowerShell session. Replace `provider/model` with a model that supports tool calls.
+
+```powershell
+python -m venv target/agent-venv
+target/agent-venv/Scripts/python.exe -m pip install mini-swe-agent==2.4.6
+$env:TCD_PYTHON = (Resolve-Path target/agent-venv/Scripts/python.exe).Path
+$env:MSWEA_MODEL_NAME = "provider/model"
+java -jar target/TestCaseDroid-1.5.0-gui-all.jar
+```
+
+`TCD_PYTHON` selects an interpreter by absolute path and defaults to `python`. The example environment is removed by `mvn clean`; keep persistent environments outside `target/`. Set `TCD_API_BASE` for a compatible custom endpoint.
+
+Launching Java directly does not load the repository's `.env`. For CloudRouter experiments, use the [configuration template](./.env.example) and the [PowerShell helper](./scripts/cloudrouter.ps1) as described in [AgentEvidence](./benchmarks/agent-evidence/README.md). The helper passes credentials to its child process. Do not commit secrets or put them in command arguments.
+
+- **Desktop:** Preview the selected path under AI 复核 before choosing 发送证据并复核. For an advisory, inspect the four summaries under CVE 复核 before choosing 发送摘要并复核.
+- **CLI:** Append `--agent --agentPath 2` to the [candidate-entry query](#candidate-entries-and-argument-origins) to review the second path. Use `--agentIfNeeded` instead for conditional review. The options are mutually exclusive. Neither is enabled by default. Override the model with `--agentModel provider/model`.
+- **Privacy and cost:** Preview and export make no model requests. A submission may incur charges and disclose signatures, statements, or string literals. Verify the payload and endpoint first. Raw attachments, their hashes, and other paths are omitted. `omittedLeadingStatements` counts statements omitted from the start of a trace.
+- **Limits and failures:** The evidence packet is limited to 48 KiB, the agent to six steps, and the Java wait to 120 seconds. Use `--reachOutput` to save static findings before review. If the service fails, times out, or returns an invalid submission, the CLI exits with code 4 and the saved report remains available.
+
+![Preview of the JSON for the second path before sending it to a model](./README.assets/workbench-review.png)
+
+*Figure 5. Path-review payload. See the [separate Solr advisory and ordinary-path review records](./benchmarks/solr-history/README.md#deepseek-实测).*
+
+<details>
+<summary>Java integration and offline protocol tests</summary>
+
+`MiniSweAgent.run(model, packet, true)` returns validated fields, tool order, elapsed time, and token counts when available. Supply only the application's minimized packet, never an entire external report. Redact signatures from receipts before publication.
+
+The following tests check tool-input boundaries without calling a model. See [AgentEvidence](./benchmarks/agent-evidence/README.md) for the separate model evaluation.
+
+```powershell
+target/agent-venv/Scripts/python.exe -I tools/test_agent.py AgentTest.test_no_shell AgentTest.test_invalid_native_calls
+```
+
+</details>
+
+## Desktop interfaces
+
+### Desktop Full
+
+For Windows x64, sign in to [GitHub Actions → CI](https://github.com/NiceAsiv/TestCaseDroid/actions/workflows/ci.yml), open a successful run for the desired commit, and extract `desktop-full-windows`. Consult [Releases](https://github.com/NiceAsiv/TestCaseDroid/releases) for tagged assets. The filenames below illustrate a 1.5.0 development build.
+
+- **Installer:** Run `TestCaseDroid-1.5.0-desktop-full-win-x64.msi` with administrator privileges. Launch from the Start menu and uninstall from Installed apps. Close the application before upgrading. For another CI build with the same version, uninstall first or use the ZIP.
+- **Portable:** Extract all of `TestCaseDroid-1.5.0-desktop-full-win-x64.zip` and run `TestCaseDroid.exe`. Keep the DLLs, `resources`, and `locales` together.
+- **Verification:** Compare `Get-FileHash .\*.msi -Algorithm SHA256` with `SHA256SUMS.txt` from the same build. The MSI lacks an Authenticode signature. A matching hash alone does not authenticate the publisher.
+
+Desktop Full bundles Electron, Vue, a Java 21 runtime, Soot, and OPPO Sans 4.0. Local analysis needs no separate Java, Node.js, Python, or Graphviz installation. [Optional AI review](#optional-ai-review) still requires Python, mini-swe-agent, and a model service.
+
+Electron hosts the [Vue interface](./desktop/) and starts a local [Java worker](./src/main/java/TestCaseDroid/visualization/DesktopBridge.java). The processes exchange newline-delimited UTF-8 JSON over standard streams. The worker serializes queries to avoid concurrent resets of Soot's global state. There is no local HTTP server.
+
+**Walkthrough:** The current desktop UI uses Chinese labels. In the diamond example, open Reachability (可达性), run Search paths (搜索路径), select the second path, and locate it on the graph (图中定位). Switch to 参数来源与常量 to compare the argument origins. Use 复核证据 to preview the JSON.
+
+![Desktop Full comparing a constant with a forwarded entry parameter](./README.assets/desktop-reach.png)
+
+*Figure 6. Argument origins on two paths. See the [recursive graph in light mode](./README.assets/desktop-light.png) and [review preview](./README.assets/desktop-review.png).*
+
+- **Open a build.** Choose 打开目录 for a compiled directory or 打开 JAR for an archive. Select the source in the method tree. Focus the target field at the lower left and select its method. Stopping analysis terminates the Java worker and closes the workspace.
+- **Explore graphs.** The graph tab (关系图) offers CG, statement and basic-block control-flow graphs (CFG), and ICFG. Press Enter to cycle through matches, scroll to zoom, drag to pan, or export SVG. Changing CG granularity reuses the current snapshot.
+- **Inspect conditions.** Under 可达性 → CG 调用链, enter a condition and target line. Inspect method status separately from the per-path decisions. The data-flow tab analyzes the source method; the reports tab uses a CG snapshot.
+
+Desktop Full starts at depth 12 and a path limit of 100 (adjustable from 1 to 500). Set both explicitly when comparing desktop and CLI results. CG and ICFG extraction are capped at 1,500 nodes. The canvas and SVG display at most 300 nodes and 650 edges. Use CLI `--reportOutput` for additional context. Display clipping and search truncation are independent.
+
+<details>
+<summary>Build Desktop Full from source on Windows x64</summary>
+
+Use JDK 21, Maven, Node.js 24 (as in CI), and 7-Zip with `7z` on PATH. Point `DESKTOP_JDK` or `JAVA_HOME` to a Windows x64 JDK 21. Start in a clean checkout:
 
 ```powershell
 mvn package
@@ -40,95 +369,21 @@ npm run msi
 node checksums.cjs
 ```
 
-成品目录、MSI、ZIP 与校验文件输出到仓库的 `target/`。可在打包前设置 `$env:TCD_DESKTOP_STAGE='build-1'` 选择独立子目录，后续步骤保持该变量不变。首次构建会下载 Electron 和按 SHA-256 校验的 WiX 3.14.1 工具。已有成品目录时，前端迭代使用 `npm run refresh`，发布前从干净构建目录重新打包。测试使用独立配置启动 EXE，移除测试进程的系统 Java 路径并运行内置样例，不会调用在线模型。版本升级时同步更新 `pom.xml`、`desktop/package.json` 和 npm 锁文件。
+The application directory, MSI, ZIP, and checksums go under `target/`. For a separate staging directory, set `$env:TCD_DESKTOP_STAGE='build-1'` before packaging and keep it set. The initial build downloads Electron and verifies the SHA-256 of WiX 3.14.1. Use `npm run refresh` for UI changes in an existing staging tree and a fresh build for distribution.
 
-桌面界面在 [desktop/](./desktop/)，由 Electron 主进程启动本地 [Java 分析进程](./src/main/java/TestCaseDroid/visualization/DesktopBridge.java)，通过标准输入输出逐行传递 UTF-8 JSON。Java 端串行运行 Soot 分析，避免多个查询同时重置全局场景。桌面包不启动 HTTP 服务。现有 CLI 与 Swing JAR 可继续独立使用。
+`npm run smoke` starts the packaged application with an isolated profile and its bundled runtime. It does not request model inference by default. The full [Windows workflow](./.github/workflows/desktop.yml) also builds `RatioDemo`, enables evidence checks via `TCD_REVIEW_JAR`, and exercises installation, upgrade, and removal in CI. Keep `pom.xml`, `desktop/package.json`, and the npm lockfile in sync when changing versions.
 
-## 离线评测中心
+</details>
 
-在 Desktop Full 选择「评测 → 运行评测」。点击分组可筛选失败项、对照预期与实际结果，导出完整 JSON。无需打开项目或配置模型。命令行同样支持：
+### Swing workbench
 
-```powershell
-java -jar target/TestCaseDroid-1.5.0-cli-all.jar --benchmark target/selfcheck.json
-```
-
-| 分组 | 本版检查内容 | 结果边界 |
-| --- | --- | --- |
-| EngineBench | 现场构建 CHA，检查菱形路径、递归、重载、深度和路径上限等 7 项 | 只覆盖内置样例 |
-| EvidenceBench | 比对 284 条 Juliet 归档和 1 项数量检查 | 校验证据一致性，不重跑分析；[重新生成样例](./benchmarks/juliet/README.md) |
-| AgentBench | 12 项固定协议用例，包括跨路径误引、伪造行号和遗漏截断 | 不调用模型，不能作为模型准确率 |
-
-报告包含 Java 版本、时间、耗时和逐项差异；失败时 CLI 返回非零退出码。归档中有路径的 213 条里能判定 126 条（59.2%），不能把 87 条未判定算作阴性，也不能拿归档一致性代替独立真实项目验证。
-
-![离线评测中心：分组、归档核验与逐条对照](./README.assets/desktop-benchmark.png)
-
-## 核心能力概览
-
-| 能力 | CLI 参数 / 入口 | 说明 |
-| --- | --- | --- |
-| **现代 Swing 工作台** | `TestCaseDroid-1.5.0-gui-all.jar` 或 `--visualize` | 一体化桌面分析环境：包/类/方法导航树、CG/CFG/ICFG 交互画布+小地图、路径高亮、Jimple 与数据流检查器 |
-| **构建调用图 (CG)** | `--graphType cg` | 支持 `CHA`、`RTA`、`VTA`、`Spark`；对非静态/带参入口自动生成接收者与参数分配桩 |
-| **构建控制流图 (CFG)** | `--graphType cfg` / `rcfg` | 支持美化/原始 CFG 导出，GUI 内支持语句级（Statements）与基本块级（Basic Blocks）双视图 |
-| **构建过程间图 (ICFG)** | `--graphType icfg` | 识别 `InvokeStmt` 与 `AssignStmt` 调用点，展示调用边（`CALL`）与返回边（`RETURN`） |
-| **多模式可达性分析** | `--reachability cg\|cfg\|icfg\|bicfg` | 支持调用图简单路径、方法内语句路径、过程间调用/返回与逆向调用链 |
-| **未知源汇点回溯** | `--reachability unknown` | 仅指定目标汇点（Sink），在指定范围内回溯候选根调用链，区分目标实参来自常量、入口参数或未知值 |
-| **方法内数据流分析** | `--dataflow` (`-df`) | 输出方法基本块/圈复杂度统计、逐语句 **Live-In / Live-Out 活跃变量**、**Def-Use 到达定值链**与**死存储（Dead Store）标记** |
-| **工作区类与方法扫描** | `--scan` (`-sc`) | 自动扫描目录或 JAR 中的所有包、类、修饰符与方法签名 |
-| **纯静态类结构提取** | `--classInfo true` (`-ci`) | 纯 Soot 静态提取父类、接口、字段、编译期常量、Jimple IR 与圈复杂度（零反射实例化） |
-| **AI 分层报告** | `--reportOutput` (`-ro`) | 输出 UTF-8 JSON 与 Markdown，包含 `summary`、`standard`、`detailed` 三档上下文 |
-| **可达性证据与 AI 复核** | `--reachOutput` / `--agent` | 导出全部候选路径，或把选中路径的证据交给 mini-swe-agent 复核 |
-
-调用图支持 `CHA`（默认）、`Spark`、`VTA` 和 `RTA`：
-
-| 算法 | 特点 | 适合场景 |
-| --- | --- | --- |
-| `CHA` | 快、保守，按类继承层次保留候选实现 | 初次探索、高召回率影响面评估 |
-| `Spark` | 基于流不敏感指针分析（自动为实例入口合成分配点），精度高 | 消除未实例化实现类误报、精确追踪多态分派 |
-| `VTA` | 基于变量类型传播分析 | 精度与开销折中 |
-| `RTA` | 基于可达实例化类型集裁剪 CHA | 快速剔除全程序从未实例化的子类型 |
-
-## Java CLI 与 Swing 的环境和构建
-
-推荐环境：
-
-- **JDK 11+**（支持 JDK 11 / 17 / 21+；内置 Soot `4.7.1` + ASM `9.9.1` 支持现代高版本字节码）
-- **Maven 3.8+**
-- **Graphviz**（可选；没有 Graphviz 仍会生成 `.dot` 文件，且 GUI 画布自带原生高分屏 PNG 导出）
-
-运行 JUnit 5 测试（无须模型密钥或 Python）：
-
-```bash
-mvn clean test
-```
-
-打包 CLI/GUI、thin/all 四种 JAR：
-
-```bash
-mvn clean package
-```
-
-产物位于：
-
-```text
-target/
-├── TestCaseDroid-1.5.0.jar           # CLI thin
-├── TestCaseDroid-1.5.0-cli-all.jar   # CLI，自带 Java 依赖
-├── TestCaseDroid-1.5.0-gui.jar       # GUI thin
-├── TestCaseDroid-1.5.0-gui-all.jar   # GUI，自带 Java 依赖（双击或直接运行）
-└── lib/                              # 两个 thin JAR 共用的运行依赖
-```
-
-`thin` 版本运行时需要同目录下的 `lib/`。`all` 版本包含 Java 依赖，但不包含 JRE、Graphviz、Python 或模型服务。
-
-## Swing 静态分析工作台（TestCaseDroid Studio）
-
-直接启动一体化桌面工作台：
+Run TestCaseDroid Studio as a standalone Java application:
 
 ```bash
 java -jar target/TestCaseDroid-1.5.0-gui-all.jar
 ```
 
-也可以携带命令行参数直接加载指定项目与入口方法：
+Or specify a workspace and entry method at startup:
 
 ```bash
 java -jar target/TestCaseDroid-1.5.0-gui-all.jar \
@@ -137,101 +392,30 @@ java -jar target/TestCaseDroid-1.5.0-gui-all.jar \
   --sourceMethodSig "TestCaseDroid.test.callgraph.CallGraphExamples#diamondEntry()"
 ```
 
-工作台使用 IntelliJ 浅色与 Darcula 深色主题，内置 **OPPO Sans 4.0**，无须安装系统字体。项目树和节点检查器可折叠。拖入 JAR 或编译目录后，在项目树中搜索并右键选择方法，设为起点或汇点。
+Swing offers IntelliJ Light and Darcula themes, bundled OPPO Sans 4.0, and collapsible project and inspector panes. Drop a compiled directory or JAR onto the workbench, search the method tree, and right-click to select source and target methods.
 
-![浅色主题，菱形调用图高亮一条路径，右侧显示节点详情](./README.assets/callgraph-explorer.png)
+<details>
+<summary>Swing graph, reachability, and data-flow views</summary>
 
-- **关系图**：在 CG、语句 CFG、基本块 CFG 和 ICFG 之间切换。调用图可按包、类、方法或调用点展示。画布搜索后按 Enter 定位下一个匹配，Ctrl + 滚轮缩放，支持横竖排版和 PNG、DOT 导出。
-- **可达性**：选择搜索方式、深度与路径上限。单击结果行查看调用链、目标实参来源和可用的 Jimple 语句与行号。「图中定位」会用数字标记路径；若当前图缺少对应节点或边，会单独显示这条路径。
-- **数据流**：查看 Jimple、基本块、圈复杂度、活跃变量、Def-Use 和死存储。**报告**页提供三档调用图上下文，和可达性查询的证据 JSON 分开导出。
+![Selected call path and node inspector in the light theme](./README.assets/callgraph-explorer.png)
 
-![可达性，选中从入口参数转发到目标方法的第二条路径](./README.assets/workbench-reach.png)
+- **Graph:** Switch between CG, statement CFG, basic-block CFG, and ICFG. Group calls by package, class, method, or call site. Use Enter to cycle through matches and Ctrl + scroll to zoom. Both layout orientations and PNG/DOT export are available.
+- **Reachability:** Set the mode and budgets, then select a path to inspect argument origins and available Jimple statements and line numbers. The graph numbers the selected path or displays it separately if nodes or edges are missing.
+- **Data flow:** Inspect Jimple, basic blocks, cyclomatic complexity, live variables, def-use chains, and dead stores. Call-graph reports are separate from query evidence JSON.
 
-![Darcula 深色主题，逐语句检查活跃变量、定义与使用](./README.assets/workbench-dark.png)
+![Reachability query showing a forwarded entry parameter on path two](./README.assets/workbench-reach.png)
 
-## 命令行参数
+![Statement-level data flow in the Darcula theme](./README.assets/workbench-dark.png)
 
-| 短参数 | 长参数 | 说明 |
-| --- | --- | --- |
-| `-p` | `--path` | 待分析的 classes 目录或 JAR；多个条目使用当前系统的 classpath 分隔符 |
-| `-ec` | `--entryClass` | 入口类全限定名（当可通过 `-sms` 推断或使用 `-r unknown` 时可省略） |
-| `-sms` | `--sourceMethodSig` | 源/入口方法的 Soot 签名或 IDEA 引用（`Class#method(params)`） |
-| `-tms` | `--targetMethodSig` | 目标/汇点方法的 Soot 签名或 IDEA 引用 |
-| `-gt` | `--graphType` | `cg`、`cfg`（美化）、`rcfg`（原始）或 `icfg` |
-| `-r` | `--reachability` | `cg`、`cfg`、`icfg`、`bicfg` 或 `unknown`（候选根入口 -> 目标汇点） |
-| `-cga` | `--callGraphAlgorithm` | `CHA`（默认）、`Spark`、`VTA` 或 `RTA` |
-| `-df` | `--dataflow` | 对源方法执行 Jimple、活跃变量、到达定值/Def-Use 与死存储分析 |
-| `-sc` | `--scan` | 扫描并列出 `--path` 下所有包、类与方法数量 |
-| `-viz` | `--visualize` | 打开现代 Swing 静态分析工作台 |
-| `-ro` | `--reportOutput` | AI 报告输出目录；不指定档位时生成推荐的三档报告包 |
-| `-dl` | `--detailLevel` | `summary`、`standard` 或 `detailed` |
-| `-gr` | `--granularity` | `package`、`class`、`method` 或 `call-site` |
-|  | `--maxDepth` | 调用图快照默认 `12`；CLI 可达性 CG / BICFG / unknown 默认 `100` 跳，CFG / ICFG 默认 `10000` 个语句转换 |
-|  | `--maxPaths` | 每次可达性查询的结果上限，默认 `100` |
-|  | `--reachOutput` | 写出可达性证据 JSON 文件，包含路径及搜索限制 |
-|  | `--siteLine` + `--siteCondition` | 仅限 `--reachability cg`；指定目标源码行和 `NULL`（实例调用接收者或数组长度）或 `ZERO`（int 除法或取余的除数） |
-|  | `--sbom` | 关联 CycloneDX JSON 清单，列出指定 JAR 的身份核验依据；需 CG、单个 JAR、`--reachOutput` |
-|  | `--requireJarHash` | 要求清单中仅有一个组件与整个 JAR 的 SHA-256 匹配；不满足时报告仍导出，CLI 返回 2 |
-|  | `--jacoco` | 将 JaCoCo XML 中的方法及源码行覆盖与静态证据并列；需单个 JAR、已知位置查询和 `--reachOutput` |
-|  | `--benchmark <文件>` | 独立运行内置离线评测并导出 JSON，无需项目或模型 |
-|  | `--agent` | 显式请求 mini-swe-agent 复核，需指定 `--reachability` |
-|  | `--agentPath` | 选择要复核的路径编号，从 `1` 开始；默认第一条，无路径时默认仅复核查询摘要 |
-|  | `--agentModel` | LiteLLM 的 `provider/model`，也可通过 `MSWEA_MODEL_NAME` 设置 |
-|  | `--maxNodes` | 方法节点上限，默认 `2000` |
-|  | `--includeLibraries` | 将第三方库/JDK 方法加入快照 |
-|  | `--includeConstructors` | 将构造器和类初始化器加入快照 |
-| `-mn` | `--methodName` | 模糊搜索方法名，或解析 IDEA 引用 |
-| `-ci` | `--classInfo` | 传 `true` 时静态提取类结构、常量字段与方法复杂度 |
-| `-h` | `--help` | 显示帮助 |
+</details>
 
-## 已知漏洞位置的可达性复核
+## CLI reference
 
-**[CVE-2021-29425 · 下游对照实验](./benchmarks/cve-2021-29425/README.md)**：同一份合成 Java 字节码，在 Commons IO 2.6 与修复版 2.7 都能调用指定 API；另一个入口即便带有 2.6 依赖也没有路径。附 [三组实测证据](./benchmarks/cve-2021-29425/evidence.json)、本地复现脚本和可选的 CloudRouter 模型复核。实验没有验证漏洞触发。
+### Graph analysis and report export
 
-目标方法被调用，不等于有问题的那行代码会执行。比如传入空引用后，目标方法可能先检查参数再返回。用 CG 选择起点和目标，输入与编译版本对应的行号和条件；需要字节码保留行号。CLI 和 Desktop Full 均可导出 JSON：`status` 表示方法可达性，`siteStatus` 汇总条件，`paths[].siteCheck` 给出每条路径的原因。
+Use `--graphType` to construct a graph and `--reachability` to query paths. A CFG represents intraprocedural transfers of control. An ICFG adds interprocedural `CALL` and `RETURN` edges for both standalone invocations and calls within assignments.
 
-在 [Juliet Java 1.3 子集实测](./benchmarks/juliet/README.md) 中，71 组样本的 213 条有路径查询中有 42 个正例匹配、84 个修复例已排除，87 个因数组、字段或容器取值未能判定。另有 71 个无路径对照。静态证据只能辅助复核，不能证明漏洞可利用或项目安全。
-
-[复现与示例命令](./benchmarks/juliet/README.md#单条复核) · [逐项结果](./benchmarks/juliet/results.csv) · [JSONL 证据](./benchmarks/juliet/evidence.jsonl)
-
-![Juliet 实测：方法有调用路径，但保护分支排除了第 73 行](./README.assets/desktop-guard.png)
-
-[对照：第 28 行条件匹配](./README.assets/desktop-juliet.png)
-
-### 结合组件清单和测试覆盖复核
-
-打开单个 JAR，在「可达性 → CG 调用链」添加 CycloneDX JSON；选择已知条件后还可添加 JaCoCo XML。如下例，测试调用了目标方法，却在第 14 行前返回。组件只有 Maven 坐标与清单一致，没有文件哈希证明是同一个构建。三个维度独立报告，覆盖记录不会改写静态结论。
-
-![对照组件身份、静态条件及测试覆盖](./README.assets/desktop-evidence.png)
-
-[可运行示例与字段说明](./benchmarks/review/README.md) · [商业产品能力对照与验收建议](./docs/reachability-readiness.md)
-
-## CLI 快速示例
-
-### 1. 从已知目标回溯候选入口并导出证据
-
-```bash
-java -jar target/TestCaseDroid-1.5.0-cli-all.jar \
-  --path target/classes \
-  --entryClass TestCaseDroid.test.callgraph.StaticAnalysisFixtures \
-  --reachability unknown --maxDepth 2 --maxPaths 10 \
-  --reachOutput sootOutput/evidence.json \
-  --targetMethodSig "TestCaseDroid.test.callgraph.StaticAnalysisFixtures#dangerSqlSink(java.lang.String)"
-```
-
-同一目标方法有两条路径：`scheduledJobEntry` 传入常量，`httpControllerEntry` 经 `serviceDispatch` 转发入口的第一个参数。可在 `evidence.json` 中对照 `paths[].argumentOrigins`、`methodSignatures` 和 `statementTrace`。
-
-| JSON 状态 | 如何解读 |
-| --- | --- |
-| `REACHABLE` | 存在静态路径。若 `limits` 非空，仍可能遗漏其他路径。 |
-| `NO_PATH_IN_SCOPE` | 当前类路径、入口范围和算法下未找到路径。 |
-| `INCONCLUSIVE` | 尚未找到路径，搜索已达上限。检查 `DEPTH`、`PATHS`、`STATES`（最多入队 50,000 个后继状态）。 |
-
-`unknown` 从目标沿应用调用边回溯，候选入口为 `main` 或没有其他应用调用者的方法。孤立的普通目标不算入口。GUI 可勾选「整个工作区」扩大分析范围。`bicfg` 也是按调用边反查，不执行完整的逆向数据流求解。反射、框架回调、缺失的依赖和分析范围都会影响结果。
-
-`CONSTANT` 表示可追溯到常量，`ENTRY_PARAMETER[i]` 表示来自入口第 i 个参数（从 0 开始）。仅跟踪能唯一确定的直接传参、局部赋值和类型转换。定义不唯一或变换复杂时返回 `UNKNOWN`。ICFG 保留语句轨迹，不推断参数来源。**静态可达不代表参数可由外部控制，也不代表漏洞成立。**
-
-### 2. 方法内数据流分析（Live Variables + Def-Use + Dead Store）
+This example analyzes one method in [StaticAnalysisFixtures](./src/main/java/TestCaseDroid/test/callgraph/StaticAnalysisFixtures.java). It reports Jimple intermediate representation, basic blocks, cyclomatic complexity, live variables, reaching definitions, def-use relationships, and dead stores.
 
 ```bash
 java -jar target/TestCaseDroid-1.5.0-cli-all.jar \
@@ -240,19 +424,7 @@ java -jar target/TestCaseDroid-1.5.0-cli-all.jar \
   --dataflow
 ```
 
-### 3. 查询 CG 菱形多路径
-
-```bash
-java -jar target/TestCaseDroid-1.5.0-cli-all.jar \
-  --path target/classes \
-  --reachability cg \
-  --sourceMethodSig "TestCaseDroid.test.callgraph.CallGraphExamples#diamondEntry()" \
-  --targetMethodSig "TestCaseDroid.test.callgraph.CallGraphExamples#diamondSink()"
-```
-
-![CLI 输出：成功找到三条调用路径](./README.assets/cli-three-paths.png)
-
-### 4. 生成面向 AI 的三档分层报告包
+The next command generates UTF-8 JSON and Markdown from one call-graph snapshot, independently of the single-query evidence emitted by `--reachOutput`.
 
 ```bash
 java -jar target/TestCaseDroid-1.5.0-cli-all.jar \
@@ -261,62 +433,85 @@ java -jar target/TestCaseDroid-1.5.0-cli-all.jar \
   --reportOutput sootOutput/reports
 ```
 
-## 可选的 AI 复核
+| Default report | Granularity | Primary use |
+| --- | --- | --- |
+| `summary` | `package` | Examine dependencies between packages and overall graph size |
+| `standard` | `method` | Inspect method signatures and call relationships |
+| `detailed` | `call-site` | Review individual call sites in context |
 
-![复核前预览第 2 条路径的待发送 JSON](./README.assets/workbench-review.png)
+Setting either `--detailLevel` or `--granularity` produces one report. If only granularity is specified, detail defaults to `standard`; if only detail is specified, granularity defaults to `method`. Compare the number of included nodes and edges with the snapshot totals before drawing conclusions.
 
-在「可达性」中选择一条路径，进入「AI 复核」检查左侧 JSON，输入支持工具调用的模型名，点击「发送证据并复核」。**预览和导出不请求模型**。发送可能产生费用，签名、语句、字符串常量中可能含有敏感信息，请先核对内容和模型服务地址。
+### Inputs, graphs, and queries
 
-模型提交的是结构化建议。[Java 核验器](./src/main/java/TestCaseDroid/agent/ReviewGuard.java)核对路径编号、方法状态、方法顺序、引用行号、位置条件、截断标记、触发未验证标记和建议代码。跨路径引用、擅自断言可利用、未经验证的自由文本等会被拒绝（`INVALID_REVIEW`）。通过后仅由本地模板生成意见，不能覆盖静态结论。核验只能保证与所选证据相符，不能保证分析完整或建议恰当。
+| Short | Option | Meaning |
+| --- | --- | --- |
+| `-p` | `--path` | Compiled classes directory or JAR. Separate classpath entries with the platform's classpath separator. |
+| `-ec` | `--entryClass` | Fully qualified entry class. Optional when inferred from `-sms` or for `-r unknown`. |
+| `-sms` | `--sourceMethodSig` | Source method as a Soot signature or IDEA reference (`Class#method(params)`). |
+| `-tms` | `--targetMethodSig` | Target method in either notation. |
+| `-gt` | `--graphType` | `cg`, `cfg` (formatted), `rcfg` (raw), or `icfg`. |
+| `-r` | `--reachability` | `cg`, `cfg`, `icfg`, `bicfg`, or `unknown` (candidate entry points). |
+| `-cga` | `--callGraphAlgorithm` | `CHA` (default), `Spark`, `VTA`, or `RTA`. |
+| `-df` | `--dataflow` | Analyze live variables, reaching definitions, def-use chains, and dead stores in the source method. |
+| `-sc` | `--scan` | List classes, method counts per class, and workspace totals. |
+| `-mn` | `--methodName` | Search by method name or resolve an IDEA reference. |
+| `-ci` | `--classInfo` | Pass `true` to extract class structure, constant fields, and method complexity. |
+| | `--maxDepth` | Defaults: 12 for CG snapshots; 100 hops for CLI CG, BICFG, and unknown-entry queries; 10,000 statement transitions for CFG and ICFG. |
+| | `--maxPaths` | Maximum paths per query, default 100. |
+| | `--reachOutput` | Save paths, search bounds, and review context as JSON. |
+| | `--maxNodes` | Maximum method nodes in a snapshot, default 2,000. |
+| | `--includeLibraries` | Include library methods in CG snapshots and CG queries. |
+| | `--includeConstructors` | Include constructors and static initializers in CG snapshots and CG queries. |
+| `-ro` | `--reportOutput` | Call-graph report directory. Without detail or granularity options, export all three reports. |
+| `-dl` | `--detailLevel` | `summary`, `standard`, or `detailed`. |
+| `-gr` | `--granularity` | `package`, `class`, `method`, or `call-site`. |
+| `-viz` | `--visualize` | Launch the Swing workbench. |
+| | `--benchmark <file>` | Run the offline self-check and export JSON. No project or model required. |
+| `-h` | `--help` | Print usage. |
 
-使用 Python 3.10+ 安装 [mini-swe-agent 2.4.6](https://pypi.org/project/mini-swe-agent/2.4.6/)。以下为 PowerShell 示例，先在当前终端按提供商要求配置密钥环境变量，再从同一终端启动 GUI：
+### Evidence, advisories, and model review
 
-```powershell
-python -m venv target/agent-venv
-target/agent-venv/Scripts/python.exe -m pip install mini-swe-agent==2.4.6
-$env:TCD_PYTHON = (Resolve-Path target/agent-venv/Scripts/python.exe).Path
-$env:MSWEA_MODEL_NAME = "provider/model"  # 替换为实际模型名
-java -jar target/TestCaseDroid-1.5.0-gui-all.jar
-```
+| Short | Option | Meaning |
+| --- | --- | --- |
+| | `--siteLine` + `--siteCondition` | Target source line and condition (`NULL` or `ZERO`); requires `--reachability cg`. |
+| | `--sbom` | CycloneDX JSON for an advisory comparison or for component identity checks in a single-JAR CG query with `--reachOutput`. |
+| | `--requireJarHash` | Require exactly one SBOM component matching the entire JAR's SHA-256. On failure, save the report and exit with code 2. |
+| | `--jacoco` | JaCoCo XML for a single-JAR known-site CG query with `--reachOutput`. |
+| | `--runtimeDependent` | Mark a query as dependent on runtime binding evidence. |
+| | `--invocation <file>` | A single redacted stack record in JSON. Requires one JAR, CG, and `--reachOutput`. |
+| | `--cve CVE-YYYY-NNNN` | Label a static query, or identify the advisory for `--advisoryReport`. |
+| | `--advisoryReport <file>` | Compare `--path`, `--cve`, and an optional inventory. The output must not exist. |
+| | `--advisoryFile <file>` | Supply an offline GitHub advisory array instead of querying the service. |
+| | `--staticEvidence <file>` | Supply an existing CG report for the same downstream JAR and CVE. |
+| | `--agentIfNeeded` | Authorize conditional review of selected path evidence or advisory summaries. Incompatible with `--agent`. |
+| | `--agent` | Explicitly request mini-swe-agent review. Requires `--reachability`. |
+| | `--agentPath` | One-based path index. Manual review defaults to the first path; conditional review uses the priority in `triage`. Omit for summary-only review when no path exists. |
+| | `--agentModel` | LiteLLM `provider/model`; defaults to `MSWEA_MODEL_NAME`. |
 
-- `TCD_PYTHON` 指向解释器绝对路径，未设置时使用 `python`。示例中的虚拟环境会被 `mvn clean` 清除，长期使用可建在项目外。兼容端点可通过 `TCD_API_BASE` 指定。
-- CLI 复核：在示例 1 的同一条命令末尾追加 `--agent --agentPath 2`。可用 `--agentModel provider/model` 覆盖环境变量。不提供 `--agent` 时只做静态分析。
-- 复核进程仅向模型提供查询摘要、所选方法链、实参来源及最多最后 48 条语句，省略量记在 `omittedLeadingStatements`。没有路径时仅复核查询摘要。证据超过 48 KiB 会被拒绝。
-- Agent 的工具只接受 `scope`、`methods`、`trace` 和 `submit`，不执行 shell 命令或读取项目文件。最多 6 步，Java 端等待上限 120 秒。可随时停止，失败不影响静态报告。
-- 本机集成测试：打包并安装上述依赖后运行 `target/agent-venv/Scripts/python.exe -I tools/test_agent.py`。测试走回环地址的模拟模型服务，不需要真实密钥。可设置 `TCD_TEST_JAR` 指向打包后的 CLI JAR。
-
-## 内置调用图样例
-
-仓库内置 `CallGraphExamples` 与 `StaticAnalysisFixtures` 两套无外部依赖的标准静态分析基准样例：
-
-- **菱形汇合（Diamond）**：保留共享汇合节点后的多条独立简单路径；
-- **互递归环（Mutual Recursion）**：有界终止并准确识别强连通分量与退出边；
-- **方法重载（Overload）**：精确区分参数签名；
-- **跨过程接口多态分派（CHA vs Spark/RTA）**：对比保守类层次分析与指针/实例化裁剪精度；
-- **非静态带参实例入口（Synthetic Allocation Harness）**：验证 `Spark`/`VTA`/`RTA` 对实例入口接收者与引用参数的分派解析。
-
-![菱形调用图：三条路径在 shared 节点汇合](./README.assets/callgraph-diamond.png)
-
-## 项目结构
+## Repository layout
 
 ```text
 src/main/java/TestCaseDroid/
-├── agent/                    # 可选的 mini-swe-agent 复核进程管理
+├── agent/                    # Process management, read-only tools, and validation
 ├── analysis/
-│   ├── dataflow/             # 活跃变量、到达定值/Def-Use 与死存储分析
-│   ├── info/                 # 工作区扫描器、纯静态类结构提取与签名解析
-│   ├── reachability/         # CG / CFG / ICFG / 逆向 / 未知源统一可达性引擎
-│   └── report/               # 调用图/CFG/ICFG 视图构建与 AI 分层报告导出
-├── config/SootConfig.java    # Soot 4.7.1 隔离场景、算法与非静态入口合成桩配置
-├── graph/                    # DOT / PNG 图构建与导出工具
-├── test/callgraph/           # 内置静态分析与数据流标准测试靶场
-├── utils/                    # DOT、文件与 Soot 辅助工具
-├── visualization/            # FlatLaf 现代浅/深色 Swing 静态分析工作台
+│   ├── benchmark/            # Self-checks and archived benchmark replay
+│   ├── dataflow/             # Liveness, reaching definitions, and dead stores
+│   ├── evidence/             # Components, advisories, coverage, and invocation records
+│   ├── info/                 # Workspace scanning, class metadata, and signatures
+│   ├── reachability/         # Forward, reverse, and unknown-entry queries
+│   └── report/               # Graph views and multi-level reports
+├── config/SootConfig.java    # Scene configuration, dispatch, and synthetic entry points
+├── graph/                    # DOT and PNG export
+├── test/callgraph/           # Graph and data-flow fixtures
+├── utils/                    # File, graph, and Soot helpers
+├── visualization/            # Swing workbench and Desktop Full bridge
 └── TestCaseDroidApplication.java
 ```
 
+The [built-in fixtures](./src/main/java/TestCaseDroid/test/callgraph/) also cover mutual recursion, overloads, interface dispatch, and instance methods with arguments. See [benchmarks/](./benchmarks/) for data and reproduction notes and [tools/](./tools/) for standalone evaluation programs.
+
 ## License
 
-项目代码采用 [MIT](./LICENSE)。内置的 OPPO Sans 4.0 字体以原文件随程序提供，适用独立的 [OPPO Sans Fonts License Agreement](./src/main/resources/fonts/OPPO%20Sans%204.0%20License%20Notice.txt)。
+The source code is available under the [MIT License](./LICENSE). The unmodified OPPO Sans 4.0 files are distributed under the separate [OPPO Sans Fonts License Agreement](./src/main/resources/fonts/OPPO%20Sans%204.0%20License%20Notice.txt).
 
 OPPO Sans Fonts © 2024 Guangdong OPPO Mobile Telecommunications Corp., Ltd.

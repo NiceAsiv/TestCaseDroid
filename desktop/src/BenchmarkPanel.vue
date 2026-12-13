@@ -14,6 +14,15 @@ export interface BenchReport {
     wrong: number
   }
   agent: Suite
+  jcg: Suite & {
+    positives: number
+    controls: number
+    before: number
+    after: number
+    skipped: number
+    falsePositives: number
+    flaggedMisses: number
+  }
   java: string
   elapsedMs: number
   createdAt: string
@@ -41,10 +50,16 @@ const suites = {
     '协议测试',
     '使用固定样例验证错误引用与越界结论是否被拒绝。不调用模型，不代表模型准确率。',
   ],
+  jcg: [
+    'JCG',
+    '外部对照',
+    '归档重放 · 从 main 到目标。默认 → 包含初始化。提示不是路径；重名和外部目标不评分。本组不计入安装自检。',
+  ],
 } as const
 const active = ref<keyof typeof suites>('engine')
 const query = ref('')
 const failedOnly = ref(false)
+const jcg = computed(() => props.report?.jcg)
 const evidence = computed(() => props.report?.evidence)
 const rows = computed(() => {
   const term = query.value.trim().toLowerCase()
@@ -52,10 +67,25 @@ const rows = computed(() => {
     props.report?.[active.value].cases.filter(
       (c) =>
         (!failedOnly.value || !c.pass) &&
-        [c.name, c.expected, c.actual].some((s) => s.toLowerCase().includes(term)),
+        [c.name, c.expected, c.actual, label(c.actual), label(c.expected)].some((s) => s.toLowerCase().includes(term)),
     ) ?? []
   )
 })
+const jcgLabels: Record<string, string> = {
+  REACHABLE: '有路径',
+  NO_PATH_IN_SCOPE: '未找到',
+  INCONCLUSIVE: '不确定',
+  FILTERED_INITIALIZER: '初始化被过滤',
+  REFLECTION: '反射',
+  DYNAMIC_PROXY: '动态代理',
+  JVM_CALLBACK: 'JVM 回调',
+  EXTERNAL: '外部目标',
+  AMBIGUOUS: '重名目标',
+}
+function label(value: string) {
+  if (active.value !== 'jcg') return value
+  return value.replace(/[A-Z_]+/g, (key) => jcgLabels[key] || key).replace(/[\[\]"]/g, '').replace(/,/g, '、')
+}
 function select(key: keyof typeof suites) {
   active.value = key
   query.value = ''
@@ -67,13 +97,13 @@ function select(key: keyof typeof suites) {
     <div class="empty" v-if="!report">
       <ListChecks />
       <strong>{{ busy ? '正在核验内置样例…' : '离线评测中心' }}</strong>
-      <span>调用图现场分析 · Juliet 归档核对 · Agent 协议测试</span>
+      <span>调用图现场分析 · Juliet 和 JCG 归档对照 · Agent 协议测试</span>
       <span>点击右上角「运行评测」。不读取当前项目，不连接模型。</span>
     </div>
     <template v-else>
       <div class="header">
         <ListChecks />离线评测
-        <strong :class="{ bad: !report.passed }">{{ report.passed ? '全部通过' : '存在失败项' }}</strong>
+        <strong :class="{ bad: !report.passed }">{{ report.passed ? '安装自检通过' : '存在失败项' }}</strong>
         <div class="grow"></div>
         Java {{ report.java }} · {{ (report.elapsedMs / 1000).toFixed(2) }} s ·
         {{ new Date(report.createdAt).toLocaleTimeString() }}
@@ -89,7 +119,8 @@ function select(key: keyof typeof suites) {
           <span
             >{{ title }}<small>{{ mode }}</small></span
           >
-          <strong :class="{ bad: report[key].failed }"
+          <strong v-if="key === 'jcg' && jcg">{{ jcg.after }} / {{ jcg.positives }} 正例</strong>
+          <strong v-else :class="{ bad: report[key].failed }"
             >{{ report[key].total - report[key].failed }} / {{ report[key].total }}</strong
           >
         </button>
@@ -112,9 +143,16 @@ function select(key: keyof typeof suites) {
           >误判 <b :class="{ bad: evidence.wrong }">{{ evidence.wrong }}</b></span
         >
       </div>
+      <div v-if="active === 'jcg' && jcg" class="stats">
+        <span>默认命中 <b>{{ jcg.before }}/{{ jcg.positives }}</b></span>
+        <span>含初始化 <b>{{ jcg.after }}/{{ jcg.positives }}</b></span>
+        <span>负例误达 <b>{{ jcg.falsePositives }}/{{ jcg.controls }}</b></span>
+        <span>默认漏达有提示 <b>{{ jcg.flaggedMisses }}/{{ jcg.positives - jcg.before }}</b></span>
+        <span>未评分 <b>{{ jcg.skipped }}</b></span>
+      </div>
       <div class="case-filter">
         <Search /><input v-model="query" placeholder="筛选用例、预期或实际结果" class="grow" />
-        <label><input type="checkbox" v-model="failedOnly" />仅失败</label>{{ rows.length }} 项
+        <label><input type="checkbox" v-model="failedOnly" />{{ active === 'jcg' ? '仅未命中或未评分' : '仅失败' }}</label>{{ rows.length }} 项
       </div>
       <div class="trace" :key="active">
         <table v-if="rows.length">
@@ -122,20 +160,21 @@ function select(key: keyof typeof suites) {
             <tr>
               <th>用例</th>
               <th>预期</th>
-              <th>实际</th>
+              <th>{{ active === 'jcg' ? '默认 → 含初始化' : '实际' }}</th>
               <th>核对</th>
             </tr>
           </thead>
           <tbody>
             <tr v-for="row in rows" :key="row.name">
               <td>{{ row.name }}</td>
-              <td>{{ row.expected }}</td>
-              <td>{{ row.actual }}</td>
+              <td>{{ label(row.expected) }}</td>
+              <td :title="row.actual">{{ label(row.actual) }}</td>
               <td>
-                <Check v-if="row.pass" class="ok" aria-label="通过" /><X
+                <span v-if="active === 'jcg' && ['AMBIGUOUS', 'EXTERNAL'].includes(row.actual)">未评分</span>
+                <Check v-else-if="row.pass" class="ok" aria-label="通过" /><X
                   v-else
                   class="bad"
-                  aria-label="失败"
+                  :aria-label="active === 'jcg' ? '未命中或未评分' : '失败'"
                 />
               </td>
             </tr>
@@ -174,7 +213,7 @@ strong,
 .suites,
 .stats {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(4, 1fr);
   gap: 10px;
 }
 .stats {

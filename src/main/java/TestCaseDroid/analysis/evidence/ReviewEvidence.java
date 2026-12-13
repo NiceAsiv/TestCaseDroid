@@ -17,7 +17,11 @@ public final class ReviewEvidence {
     private final Map<String, Object> component;
     private final Map<String, Object> coverage;
 
-    private ReviewEvidence(String hash, Map<String, Object> component, Map<String, Object> coverage) {
+    private final Map<String, Object> invocation;
+
+    private ReviewEvidence(String hash, Map<String, Object> component, Map<String, Object> coverage,
+                           Map<String, Object> invocation) {
+        this.invocation = invocation;
         this.jarSha256 = hash;
         this.component = component;
         this.coverage = coverage;
@@ -35,7 +39,16 @@ public final class ReviewEvidence {
 
     public static ReviewEvidence collect(Path path, String originalHash, Path sbom, Path jacoco,
                                          ReachabilityResult result) throws IOException {
-        Map<String, Object> component = null, coverage = null;
+        return collect(path, originalHash, sbom, jacoco, null, result);
+    }
+
+    public static ReviewEvidence collect(Path path, String originalHash, Path sbom, Path jacoco,
+                                         Path invocation, ReachabilityResult result) throws IOException {
+        Map<String, Object> component = null, coverage = null, trace = null;
+        if (invocation != null) {
+            if (!Files.isRegularFile(invocation)) throw new IOException("Expected a local invocation file");
+            trace = InvocationEvidence.check(limited(Files.newInputStream(invocation), 1024 * 1024), originalHash, result);
+        }
         try (JarFile jar = new JarFile(path.toFile(), false)) {
             if (sbom != null) component = ComponentEvidence.check(jar, originalHash, read(sbom));
             if (jacoco != null) {
@@ -47,7 +60,7 @@ public final class ReviewEvidence {
         }
         if (!originalHash.equals(fingerprint(path)))
             throw new IOException("JAR changed during analysis / 请重新打开项目");
-        return new ReviewEvidence(originalHash, component, coverage);
+        return new ReviewEvidence(originalHash, component, coverage, trace);
     }
 
     public boolean hashMatched() {

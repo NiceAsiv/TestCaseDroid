@@ -1,6 +1,10 @@
 package TestCaseDroid.analysis.evidence;
 
 import TestCaseDroid.TestCaseDroidApplication;
+import TestCaseDroid.analysis.reachability.UnifiedReachabilityAnalyzer.*;
+import TestCaseDroid.analysis.reachability.ReachabilityReport;
+import java.util.List;
+import java.util.Map;
 import com.alibaba.fastjson2.JSON;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.api.io.TempDir;
@@ -87,6 +91,42 @@ class ReviewEvidenceTest {
         assertThrows(IOException.class, () -> coverage(xml.replace("nr=\"14\"", "nr=\"&missing;\""), 14));
     }
 
+    @Test void singleInvocationMustMatchBuildAndCompletePath() throws Exception {
+        String entry = "<example.RatioDemo: int normal()>";
+        String hash = ReviewEvidence.fingerprint(jar);
+        var path = List.of(entry, TARGET);
+        var result = new ReachabilityResult(Mode.CG, entry, TARGET, "CHA",
+                List.of(new WitnessPath(1, path, List.of(), "direct")), 1);
+        String record = JSON.toJSONString(Map.of("schema", "testcasedroid.invocation/1", "jarSha256", hash,
+                "methods", path));
+        Path input = tmp.resolve("stack.json");
+        var review = ReviewEvidence.collect(jar, hash, null, null, Files.writeString(input, record), result);
+        assertEquals("CHAIN_MATCH", review.getInvocation().get("status"));
+        assertEquals(List.of(1), review.getInvocation().get("matchingPaths"));
+        assertFalse(new ReviewTriage(result, review, null, true).needsAgent());
+        var twoPaths = new ReachabilityResult(Mode.CG, entry, TARGET, "CHA", List.of(
+                new WitnessPath(1, path, List.of(), "direct"),
+                new WitnessPath(2, List.of(entry, "<example.RatioDemo: int step()>", TARGET), List.of(), "indirect")), 1);
+        var twoRecords = ReviewEvidence.collect(jar, hash, null, null, input, twoPaths);
+        var scoped = new ReviewTriage(twoPaths, twoRecords, null, true);
+        assertEquals(2, scoped.preferredPath());
+        assertTrue(scoped.forPath(1).isEmpty());
+        assertEquals("OTHER_PATH", scoped.forPath(2).get("invocation"));
+        assertFalse(ReachabilityReport.agentInput(twoPaths, 1, scoped).contains("DYNAMIC_DISPATCH"));
+        assertFalse(ReachabilityReport.agentInput(twoPaths, 2, scoped).contains("CHAIN_MATCH"));
+        var other = InvocationEvidence.check(record.replace("normal()", "skipped()").getBytes(), hash, result);
+        assertEquals("OTHER_ENDPOINTS", other.get("status"));
+        assertEquals("BUILD_MISMATCH", InvocationEvidence.check(record.getBytes(), "0".repeat(64), result).get("status"));
+        var empty = new ReachabilityResult(Mode.CG, entry, TARGET, "CHA", List.of(), 1);
+        var mismatch = ReviewEvidence.collect(jar, hash, null, null, input, empty);
+        assertEquals("UNMODELED_CHAIN", mismatch.getInvocation().get("status"));
+        var triage = new ReviewTriage(empty, mismatch, null, false);
+        assertEquals(List.of("TRACE_OUTSIDE_GRAPH"), triage.summary().get("gaps"));
+        assertFalse(ReachabilityReport.agentInput(empty, 0, triage).contains(hash));
+        var altered = record.replace("{", "{\"rawArguments\":[],");
+        assertThrows(IllegalArgumentException.class, () -> InvocationEvidence.check(altered.getBytes(), hash, result));
+    }
+
     @Test void cliKeepsStaticAndCoverageEvidenceSeparate() throws Exception {
         Path output = tmp.resolve("result.json");
         TestCaseDroidApplication.main(new String[]{"--path", jar.toString(), "--reachability", "cg",
@@ -97,6 +137,12 @@ class ReviewEvidenceTest {
         assertFalse(json.contains("示例.jar"));
         var report = JSON.parseObject(json);
         assertEquals("EXCLUDED_ON_PATHS", report.getString("siteStatus"));
+        var triage = report.getJSONObject("triage");
+        assertEquals("AGENT_REVIEW", triage.getString("route"));
+        assertEquals("LINE_NOT_OBSERVED", triage.getString("lineCoverage"));
+        assertEquals("NOT_VERIFIED", triage.getString("runtimePath"));
+        assertFalse(triage.toJSONString().contains("Sha256"));
+        assertTrue(triage.getJSONArray("gaps").contains("COMPONENT_IDENTITY"));
         var evidence = report.getJSONObject("reviewEvidence");
         assertEquals("COORDINATE_ONLY", evidence.getJSONObject("component").getString("status"));
         var coverage = evidence.getJSONObject("coverage");

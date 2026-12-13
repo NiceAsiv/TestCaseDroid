@@ -3,6 +3,7 @@ package TestCaseDroid.analysis.reachability;
 import TestCaseDroid.analysis.reachability.UnifiedReachabilityAnalyzer.ReachabilityResult;
 import TestCaseDroid.analysis.reachability.UnifiedReachabilityAnalyzer.WitnessPath;
 import TestCaseDroid.analysis.evidence.ReviewEvidence;
+import TestCaseDroid.analysis.evidence.ReviewTriage;
 import com.alibaba.fastjson.JSON;
 import com.alibaba.fastjson.serializer.SerializerFeature;
 
@@ -19,8 +20,16 @@ public final class ReachabilityReport {
     }
 
     public static String json(ReachabilityResult result, ReviewEvidence evidence) {
+        return json(result, evidence, new ReviewTriage(result, evidence, null, false));
+    }
+
+    public static String json(ReachabilityResult result, ReviewEvidence evidence, ReviewTriage review) {
         Map<String, Object> report = overview(result);
-        if (evidence != null) report.put("reviewEvidence", evidence);
+        report.put("triage", review.summary());
+        if (evidence != null) {
+            report.put("reviewEvidence", evidence);
+            report.put("downstreamSha256", evidence.getJarSha256());
+        }
         if (result.getKnownSite() != null) report.put("siteStatus", KnownSite.summarize(result));
         report.put("paths", result.getPaths());
         return JSON.toJSONString(report, SerializerFeature.PrettyFormat, SerializerFeature.DisableCircularReferenceDetect);
@@ -28,7 +37,13 @@ public final class ReachabilityReport {
 
     /** Only the selected witness may be shared. Keep packet truncation separate from search bounds. */
     public static String agentInput(ReachabilityResult result, int pathIndex) {
+        return agentInput(result, pathIndex, new ReviewTriage(result, null, null, false));
+    }
+
+    public static String agentInput(ReachabilityResult result, int pathIndex, ReviewTriage review) {
         Map<String, Object> packet = overview(result);
+        var investigation = review.forPath(pathIndex);
+        if (!investigation.isEmpty()) packet.put("investigation", investigation);
         if (pathIndex == 0 && result.getPaths().isEmpty()) {
             packet.put("methods", List.of());
             packet.put("trace", List.of());

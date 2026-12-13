@@ -1,6 +1,7 @@
 package TestCaseDroid.analysis.reachability;
 
 import TestCaseDroid.config.SootConfig;
+import TestCaseDroid.analysis.evidence.ReviewTriage;
 import com.alibaba.fastjson.JSON;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -52,6 +53,25 @@ class KnownSiteTest {
     private static UnifiedReachabilityAnalyzer.ReachabilityResult run(String entry, String target, int depth, KnownSite site) {
         return UnifiedReachabilityAnalyzer.analyzeLoadedCg(sig(entry + "()"), target, "CHA", depth, 10,
                 false, false, false, site);
+    }
+
+    @Test
+    void escalateOnlyWhenTheRequestedQuestionIsUnresolved() {
+        for (String entry : List.of("boxed", "fixed", "other")) {
+            var certain = run(entry, RATIO, 3, site(RATIO));
+            var triage = new ReviewTriage(certain, null, "cve-2021-29425", false);
+            assertFalse(triage.needsAgent());
+            assertEquals("NOT_VERIFIED", triage.summary().get("applicability"));
+            assertEquals("NOT_TESTED", triage.summary().get("trigger"));
+        }
+        var mixed = run("mixed", RATIO, 3, site(RATIO));
+        var info = new ReviewTriage(mixed, null, "", false);
+        assertEquals(List.of("UNRESOLVED_CONDITION"), info.summary().get("gaps"));
+        assertEquals(1, info.preferredPath());
+        var shallow = run("boxed", RATIO, 0, site(RATIO));
+        var partial = new ReviewTriage(shallow, null, "", false);
+        assertEquals(0, partial.preferredPath());
+        assertEquals(List.of("SEARCH_LIMIT"), partial.summary().get("gaps"));
     }
 
     @Test
