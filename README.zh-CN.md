@@ -20,14 +20,14 @@ TestCaseDroid 是一个基于 [Soot 4.7.1](https://github.com/soot-oss/soot) 的
 
 | 获取方式 | 适用范围 |
 | --- | --- |
-| [Java 持续集成构建](https://github.com/NiceAsiv/TestCaseDroid/actions/workflows/ci.yml) | 下载 `java-cli-swing`，包含四个 JAR、共享的 `lib/` 及 SHA-256 校验文件。解压至 `target/` 后可使用下文的启动命令。以 `target/classes` 为输入的示例仍需从源码编译。 |
-| [正式发布](https://github.com/NiceAsiv/TestCaseDroid/releases) | [v1.4.0](https://github.com/NiceAsiv/TestCaseDroid/releases/tag/v1.4.0) 的 CLI 和 Swing 请参照[该版本说明](https://github.com/NiceAsiv/TestCaseDroid/blob/v1.4.0/README.md)。本文中的部分选项仅适用于后续源码。 |
-| [Windows 持续集成构建](https://github.com/NiceAsiv/TestCaseDroid/actions/workflows/ci.yml) | 选择与所需提交一致的 `desktop-full-windows` 工件，内含 [Desktop Full](#desktop-full) 的 MSI、ZIP 和校验文件。工件有保留期限，不等同于正式发行版。 |
+| [CLI 构建](https://github.com/NiceAsiv/TestCaseDroid/actions/workflows/ci.yml) | 通常选择 `java-cli-all`（包含 Java 依赖）。仅当已准备好对应版本的 `lib/` 时选择 `java-cli-thin`（不含依赖）。两者均需 Java 11+。 |
+| [正式发布](https://github.com/NiceAsiv/TestCaseDroid/releases) | [v1.4.0](https://github.com/NiceAsiv/TestCaseDroid/releases/tag/v1.4.0) 请参照[该版本说明](https://github.com/NiceAsiv/TestCaseDroid/blob/v1.4.0/README.md)。本文中的部分选项仅适用于后续源码。 |
+| [Windows 构建](https://github.com/NiceAsiv/TestCaseDroid/actions/workflows/ci.yml) | `desktop-windows-msi` 是唯一的[桌面发行版](#desktop-full)，包含 Java 21 运行时，适用于 Windows x64。 |
 | 当前源码 | 复现本文的公告关联、JCG 对照与 Agent 协议时，建议从同一提交构建并保留提交号；版本号相同的不同构建也可能存在功能差异。 |
 
 ### 构建与测试
 
-命令行工具（CLI）和 Swing 工作台需要 JDK 11 或更高版本，建议使用 Maven 3.8+。[CI](./.github/workflows/ci.yml) 在 Windows 和 Ubuntu 上使用 JDK 11、17 执行 `mvn clean verify`。运行 JUnit 5 测试不依赖 Python、模型服务或密钥。Graphviz 仅用于将 DOT 转为 PNG；未安装时仍可生成 DOT 文件，Swing 画布也可独立导出 PNG。
+命令行工具（CLI）需要 JDK 11 或更高版本，建议使用 Maven 3.8+。[CI](./.github/workflows/ci.yml) 在 Windows 和 Ubuntu 上使用 JDK 11、17 执行 `mvn clean verify`。运行 JUnit 5 测试不依赖 Python、模型服务或密钥。Graphviz 仅用于将 DOT 转为 PNG；未安装时仍可生成 DOT 文件，桌面端可独立导出 SVG。
 
 ```bash
 mvn clean package
@@ -40,12 +40,14 @@ Maven 执行测试并生成以下文件，第二条命令显示 CLI 参数。若
 target/
 ├── TestCaseDroid-1.5.0.jar           # CLI thin
 ├── TestCaseDroid-1.5.0-cli-all.jar   # CLI，自带 Java 依赖
-├── TestCaseDroid-1.5.0-gui.jar       # GUI thin
-├── TestCaseDroid-1.5.0-gui-all.jar   # GUI，自带 Java 依赖（双击或直接运行）
-└── lib/                              # 两个 thin JAR 共用的运行依赖
+└── lib/                              # 精简 JAR 的运行依赖
 ```
 
-`thin` 版本运行时需要同目录下的 `lib/`。`all` 版本包含 Java 依赖，但不包含 JRE、Graphviz、Python 或模型服务。[发行归档流程](./.github/workflows/release.yml)将 Maven 生成的 CLI 精简包重命名为 `TestCaseDroid-<版本>-cli.jar`，并将外部依赖单独打包为 `TestCaseDroid-<版本>-dependencies.zip`。详见[制品清单](./RELEASING.md)。
+`cli-all` 包含 Java 依赖，不含 JRE、Graphviz、Python 或模型服务。[发布工作流](./.github/workflows/release.yml)将精简版命名为 `TestCaseDroid-<版本>-cli-thin.jar`。精简版不包含依赖，也不单独发布依赖包。请在对应源码版本的根目录执行以下命令，再将同一版本的精简 JAR 放在 `target/` 下，与 `lib/` 同级。详见[制品清单](./RELEASING.md)。
+
+```bash
+mvn dependency:copy-dependencies "-DincludeScope=runtime" "-DoutputDirectory=target/lib"
+```
 
 ### 复现多路径查询
 
@@ -97,7 +99,7 @@ java -jar target/TestCaseDroid-1.5.0-cli-all.jar \
 
 ### 候选入口与实参来源
 
-若仅已知目标，可使用 `unknown` 沿应用调用边回溯。候选入口为 `main` 或没有其他应用调用者的方法；孤立的普通目标不视为入口。工作台可选择「整个工作区」扩大分析范围。`bicfg` 同样沿调用边反查，不执行完整的逆向数据流求解。
+若仅已知目标，可使用 `unknown` 沿应用调用边回溯。候选入口为 `main` 或没有其他应用调用者的方法；孤立的普通目标不视为入口。`bicfg` 同样沿调用边反查，不执行完整的逆向数据流求解。
 
 ```bash
 java -jar target/TestCaseDroid-1.5.0-cli-all.jar \
@@ -278,7 +280,7 @@ java -jar target/TestCaseDroid-1.5.0-cli-all.jar --benchmark target/selfcheck.js
 
 静态查询报告中的 `triage` 记录分流理由与优先路径。出现搜索截断、位置条件未判定、构建身份冲突或运行时绑定证据不足等情形时，可请求 Agent 选择优先核对的事项。模型的任务是从已有证据缺口中选择一项，而非补全不存在的调用边或判定漏洞已触发。
 
-CLI、Swing 与 Desktop Full 共用同一套 Agent。[Python 适配器](./src/main/resources/agent/mini_swe_adapter.py)复用 mini-swe-agent 2.4.6 的 [DefaultAgent 控制循环](https://github.com/SWE-agent/mini-swe-agent/blob/main/docs/advanced/control_flow.md)；[Java 宿主](./src/main/java/TestCaseDroid/agent/MiniSweAgent.java)负责子进程、超时与结果核验。两者通过管道通信，不需要本地 HTTP 服务。
+CLI 与 Desktop Full 共用同一套 Agent。[Python 适配器](./src/main/resources/agent/mini_swe_adapter.py)复用 mini-swe-agent 2.4.6 的 [DefaultAgent 控制循环](https://github.com/SWE-agent/mini-swe-agent/blob/main/docs/advanced/control_flow.md)；[Java 宿主](./src/main/java/TestCaseDroid/agent/MiniSweAgent.java)负责子进程、超时与结果核验。两者通过管道通信，不需要本地 HTTP 服务。
 
 | 复核任务 | 可调用的只读工具 | 输入范围 |
 | --- | --- | --- |
@@ -291,14 +293,13 @@ CLI、Swing 与 Desktop Full 共用同一套 Agent。[Python 适配器](./src/ma
 
 ### 配置与数据边界
 
-使用 Python 3.10+ 安装 [mini-swe-agent 2.4.6](https://pypi.org/project/mini-swe-agent/2.4.6/)。以下为 PowerShell 示例，先在当前终端按提供商要求配置密钥环境变量，再从同一终端启动 GUI：
+使用 Python 3.10+ 安装 [mini-swe-agent 2.4.6](https://pypi.org/project/mini-swe-agent/2.4.6/)。以下为 PowerShell 示例，先在当前终端按提供商要求配置密钥环境变量，从同一终端启动 CLI 或桌面程序。以下命令只配置环境，不请求模型：
 
 ```powershell
 python -m venv target/agent-venv
 target/agent-venv/Scripts/python.exe -m pip install mini-swe-agent==2.4.6
 $env:TCD_PYTHON = (Resolve-Path target/agent-venv/Scripts/python.exe).Path
 $env:MSWEA_MODEL_NAME = "provider/model"
-java -jar target/TestCaseDroid-1.5.0-gui-all.jar
 ```
 
 `TCD_PYTHON` 指向解释器绝对路径，未设置时使用 `python`。示例中的虚拟环境会被 `mvn clean` 清除，长期使用可建在项目外。兼容端点可通过 `TCD_API_BASE` 指定。
@@ -310,7 +311,7 @@ java -jar target/TestCaseDroid-1.5.0-gui-all.jar
 - **数据与费用**：预览与导出不调用模型。实际发送可能产生费用，方法签名、语句和字符串常量可能包含敏感信息。发送前应核对内容和服务地址。输入不含原始附件、附件哈希或其他路径，省略的前部语句数量见 `omittedLeadingStatements`。
 - **资源限制与失败处理**：证据包上限 48 KiB，每次复核最多 6 步，Java 等待上限 120 秒。建议使用 `--reachOutput` 先保存静态结果。服务不可用、超时或建议未通过核验时，静态报告仍可用，CLI 返回退出码 4。
 
-![复核前预览第 2 条路径的待发送 JSON](./README.assets/workbench-review.png)
+![在桌面端预览待发送的 JSON](./README.assets/desktop-review.png)
 
 *图 5　路径复核前的 JSON 预览。参见 [Solr 版本对照与普通路径的两次独立复核记录](./benchmarks/solr-history/README.md#deepseek-实测)。*
 
@@ -331,13 +332,12 @@ target/agent-venv/Scripts/python.exe -I tools/test_agent.py AgentTest.test_no_sh
 
 ### Desktop Full
 
-Windows x64 用户可从 [GitHub Actions → CI](https://github.com/NiceAsiv/TestCaseDroid/actions/workflows/ci.yml) 选择对应提交的成功构建，登录后下载并解压 `desktop-full-windows` 工件。已发布版本及其附件见 [Releases](https://github.com/NiceAsiv/TestCaseDroid/releases)。以下文件名以 1.5.0 为例。
+Windows x64 用户可从 [GitHub Actions → CI](https://github.com/NiceAsiv/TestCaseDroid/actions/workflows/ci.yml) 选择对应提交的成功构建，登录后下载并解压 `desktop-windows-msi` 工件。已发布版本及其附件见 [Releases](https://github.com/NiceAsiv/TestCaseDroid/releases)。以下文件名以 1.5.0 为例。
 
-- **安装版**：运行 `TestCaseDroid-1.5.0-desktop-full-win-x64.msi`（管理员权限），从开始菜单启动 TestCaseDroid。在 Windows「已安装的应用」中卸载。升级时关闭程序再安装较高版本；同版本的不同 CI 构建先卸载再安装，或使用 ZIP。
-- **便携版**：完整解压 `TestCaseDroid-1.5.0-desktop-full-win-x64.zip`，运行 `TestCaseDroid.exe`，保留 DLL、`resources` 和 `locales`。
-- **校验**：用 PowerShell `Get-FileHash .\*.msi -Algorithm SHA256` 与同次构建的 `SHA256SUMS.txt` 对照。MSI 未做 Authenticode 签名，哈希校验不等于发布者身份验证。
+- **安装版**：运行 `TestCaseDroid-1.5.0-desktop-full-win-x64.msi`（管理员权限），从开始菜单启动 TestCaseDroid。在 Windows「已安装的应用」中卸载。升级时关闭程序再安装较高版本；同版本的不同 CI 构建先卸载再安装。
+- **校验**：用 PowerShell `Get-FileHash .\*.msi -Algorithm SHA256` 与 `SHA256SUMS-msi.txt` 对照。MSI 未做 Authenticode 签名，哈希校验不等于发布者身份验证。
 
-Desktop Full 包含 Electron、Vue 界面、Java 21 运行时、Soot 和 OPPO Sans 4.0。常规分析无须另行安装 Java、Node.js、Python 或 Graphviz。可选的 [AI 复核](#可选的-ai-复核) 仍需单独配置 Python、mini-swe-agent 与模型服务。
+Desktop Full 包含 Electron、Vue 界面、精简的 Java 21 运行时、Soot 和一份 OPPO Sans 4.0 字体。Electron 仅打包英文与中文语言资源。常规分析无须另行安装 Java、Node.js、Python 或 Graphviz。可选的 [AI 复核](#可选的-ai-复核) 仍需单独配置 Python、mini-swe-agent 与模型服务。
 
 [Vue 界面](./desktop/)由 Electron 承载。主进程启动本地 [Java 分析进程](./src/main/java/TestCaseDroid/visualization/DesktopBridge.java)，通过标准输入输出逐行交换 UTF-8 JSON。Java 端串行运行 Soot 查询，避免并发重置全局场景。桌面端不启动 HTTP 服务。
 
@@ -364,46 +364,11 @@ cd desktop
 npm ci
 npm run pack
 npm run smoke
-npm run archive
 npm run msi
 node checksums.cjs
 ```
 
-打包目录、MSI、ZIP 与校验文件位于仓库的 `target/`。可在打包前设置 `$env:TCD_DESKTOP_STAGE='build-1'` 选择独立子目录，后续步骤保持该变量不变。首次构建会下载 Electron 和按 SHA-256 校验的 WiX 3.14.1 工具。已有成品目录时，前端迭代使用 `npm run refresh`，发布前从干净构建目录重新打包。`npm run smoke` 通过独立用户配置启动 EXE，使用内置运行时检查样例。默认不请求模型。完整的 [Windows 工作流](./.github/workflows/desktop.yml)还构建 `RatioDemo`，通过 `TCD_REVIEW_JAR` 启用证据复核测试，并在 CI 中执行安装、升级与卸载检查。版本升级时同步更新 `pom.xml`、`desktop/package.json` 和 npm 锁文件。
-
-</details>
-
-### Swing 工作台
-
-TestCaseDroid Studio 可作为独立 Java 应用运行：
-
-```bash
-java -jar target/TestCaseDroid-1.5.0-gui-all.jar
-```
-
-也可在启动时指定项目与入口方法：
-
-```bash
-java -jar target/TestCaseDroid-1.5.0-gui-all.jar \
-  --path target/classes \
-  --entryClass TestCaseDroid.test.callgraph.CallGraphExamples \
-  --sourceMethodSig "TestCaseDroid.test.callgraph.CallGraphExamples#diamondEntry()"
-```
-
-工作台使用 IntelliJ 浅色与 Darcula 深色主题，内置 OPPO Sans 4.0，无须安装系统字体。项目树和节点检查器可折叠。拖入 JAR 或编译目录后，在项目树中搜索并右键选择方法，设为起点或汇点。
-
-<details>
-<summary>查看 Swing 的图浏览、路径定位与数据流界面</summary>
-
-![浅色主题，菱形调用图高亮一条路径，右侧显示节点详情](./README.assets/callgraph-explorer.png)
-
-- **关系图**：在 CG、语句 CFG、基本块 CFG 和 ICFG 之间切换。调用图可按包、类、方法或调用点展示。画布搜索后按 Enter 定位下一个匹配，Ctrl + 滚轮缩放，支持横竖排版和 PNG、DOT 导出。
-- **可达性**：选择搜索方式、深度与路径上限。单击结果行查看调用链、目标实参来源和可用的 Jimple 语句与行号。「图中定位」会用数字标记路径；若当前图缺少对应节点或边，会单独显示这条路径。
-- **数据流**：查看 Jimple、基本块、圈复杂度、活跃变量、Def-Use 和死存储。「报告」页提供三种详细程度的调用图报告，与单次查询的证据 JSON 分开导出。
-
-![可达性，选中从入口参数转发到目标方法的第二条路径](./README.assets/workbench-reach.png)
-
-![Darcula 深色主题，逐语句检查活跃变量、定义与使用](./README.assets/workbench-dark.png)
+打包目录、MSI 与校验文件位于仓库的 `target/`。可在打包前设置 `$env:TCD_DESKTOP_STAGE='build-1'` 选择独立子目录，后续步骤保持该变量不变。首次构建会下载 Electron 和按 SHA-256 校验的 WiX 3.14.1 工具。已有成品目录时，前端迭代使用 `npm run refresh`，发布前从干净构建目录重新打包。`npm run smoke` 通过独立用户配置启动 EXE，使用内置运行时检查样例。默认不请求模型。完整的 [Windows 工作流](./.github/workflows/desktop.yml)还构建 `RatioDemo`，通过 `TCD_REVIEW_JAR` 启用证据复核测试，并在 CI 中执行安装、升级与卸载检查。版本升级时同步更新 `pom.xml`、`desktop/package.json` 和 npm 锁文件。
 
 </details>
 
@@ -463,7 +428,6 @@ java -jar target/TestCaseDroid-1.5.0-cli-all.jar \
 | `-ro` | `--reportOutput` | 调用图报告目录；未指定详细程度和粒度时生成三份报告 |
 | `-dl` | `--detailLevel` | `summary`、`standard` 或 `detailed` |
 | `-gr` | `--granularity` | `package`、`class`、`method` 或 `call-site` |
-| `-viz` | `--visualize` | 打开 Swing 静态分析工作台 |
 |  | `--benchmark <文件>` | 独立运行内置离线评测并导出 JSON，无需项目或模型 |
 | `-h` | `--help` | 显示帮助 |
 
@@ -502,7 +466,7 @@ src/main/java/TestCaseDroid/
 ├── graph/                    # DOT / PNG 图构建与导出工具
 ├── test/callgraph/           # 多路径、递归、重载、多态分派及数据流样例
 ├── utils/                    # DOT、文件与 Soot 辅助工具
-├── visualization/            # Swing 工作台与 Desktop Full 进程桥接
+├── visualization/            # Desktop Full 进程桥接与内置样例
 └── TestCaseDroidApplication.java
 ```
 

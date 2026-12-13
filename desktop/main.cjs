@@ -45,6 +45,7 @@ function launch() {
       '-Dfile.encoding=UTF-8',
       '-Djava.net.useSystemProxies=true',
       '-Djava.awt.headless=true',
+      '-Xms32m',
       '-Xmx2g',
       '-cp',
       sourceRun
@@ -169,6 +170,7 @@ app.whenReady().then(async () => {
     titleBarStyle: 'hidden',
     titleBarOverlay: { color: '#2b2d30', symbolColor: '#dfe1e5', height: 46 },
     webPreferences: {
+      spellcheck: false,
       preload: path.join(__dirname, 'preload.cjs'),
       sandbox: true,
       nodeIntegration: false,

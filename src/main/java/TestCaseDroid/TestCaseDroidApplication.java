@@ -22,7 +22,6 @@ import TestCaseDroid.analysis.report.CallGraphSnapshot;
 import TestCaseDroid.graph.BuildCallGraphForJar;
 import TestCaseDroid.graph.BuildControlFlowGraph;
 import TestCaseDroid.graph.BuildICFG;
-import TestCaseDroid.visualization.CallGraphVisualizer;
 import org.apache.commons.cli.CommandLine;
 import org.apache.commons.cli.CommandLineParser;
 import org.apache.commons.cli.DefaultParser;
@@ -31,7 +30,6 @@ import org.apache.commons.cli.Option;
 import org.apache.commons.cli.Options;
 import org.apache.commons.cli.ParseException;
 
-import java.awt.GraphicsEnvironment;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -39,7 +37,11 @@ import java.nio.file.Paths;
 
 public class TestCaseDroidApplication {
     public static void main(String[] args) {
-        TestCaseDroid.visualization.CallGraphGuiApplication.normalizeWindowsConsoleEncoding();
+        for (String prop : new String[]{"sun.stdout.encoding", "sun.stderr.encoding"}) {
+            if ("cp65001".equalsIgnoreCase(System.getProperty(prop, "").trim())) {
+                System.setProperty(prop, "UTF-8");
+            }
+        }
         Options options = getOptions();
         CommandLineParser parser = new DefaultParser();
         HelpFormatter formatter = new HelpFormatter();
@@ -78,7 +80,6 @@ public class TestCaseDroidApplication {
         String extraInfo = cmd.getOptionValue("classInfo");
         String methodName = cmd.getOptionValue("methodName");
         String callGraphAlgorithm = cmd.getOptionValue("callGraphAlgorithm", "CHA");
-        boolean visualize = cmd.hasOption("visualize");
         boolean dataflow = cmd.hasOption("dataflow");
         boolean scan = cmd.hasOption("scan");
         String reportOutput = cmd.getOptionValue("reportOutput");
@@ -166,7 +167,7 @@ public class TestCaseDroidApplication {
                 System.out.printf("  [%s] %s (%d methods)%n",
                         cls.getKindBadge(), cls.getClassName(), cls.getMethods().size());
             }
-            if (!visualize && reportOutput == null && reachabilityType == null
+            if (reportOutput == null && reachabilityType == null
                     && graphType == null && !dataflow && extraInfo == null && !cmd.hasOption("methodName")) {
                 return;
             }
@@ -191,14 +192,6 @@ public class TestCaseDroidApplication {
                 || ("bicfg".equalsIgnoreCase(reachabilityType) && sourceMethodSig == null && targetMethodSig != null);
 
         if (classNameForAnalysis == null && !unknownSourceReachability) {
-            if (visualize) {
-                if (GraphicsEnvironment.isHeadless()) {
-                    System.out.println("Error: Swing visualization is unavailable in a headless environment.");
-                } else {
-                    CallGraphVisualizer.openWorkbench(classPath);
-                }
-                return;
-            }
             System.out.println("Error: The entry class is not specified.");
             formatter.printHelp("usage: TestCaseDroid", options, true);
             return;
@@ -219,18 +212,9 @@ public class TestCaseDroidApplication {
             System.out.print(df.formatReport());
         }
 
-        if (visualize || reportOutput != null) {
+        if (reportOutput != null) {
             if (sourceMethodSig == null) {
-                if (visualize && reportOutput == null) {
-                    if (GraphicsEnvironment.isHeadless()) {
-                        System.out.println("Error: Swing visualization is unavailable "
-                                + "in a headless environment. Use --reportOutput instead.");
-                    } else {
-                        CallGraphVisualizer.openWorkbench(classPath);
-                    }
-                    return;
-                }
-                System.out.println("Error: --sourceMethodSig is required for visualization and reports.");
+                System.out.println("Error: --sourceMethodSig is required for --reportOutput.");
                 formatter.printHelp("usage: TestCaseDroid", options, true);
                 return;
             }
@@ -255,32 +239,22 @@ public class TestCaseDroidApplication {
                         + " nodes, " + snapshot.getEdges().size() + " edges"
                         + (snapshot.isTruncated() ? " (bounded)" : ""));
 
-                if (reportOutput != null) {
-                    Path output = Paths.get(reportOutput);
-                    if (cmd.hasOption("detailLevel") || cmd.hasOption("granularity")) {
-                        CallGraphDetailLevel level = CallGraphDetailLevel.parse(
-                                cmd.getOptionValue("detailLevel", "standard"));
-                        CallGraphGranularity graphGranularity = CallGraphGranularity.parse(
-                                cmd.getOptionValue("granularity", "method"));
-                        CallGraphReportExporter.ExportResult result =
-                                CallGraphReportExporter.writeReport(
-                                        output, snapshot, graphGranularity, level);
-                        System.out.println("JSON report: "
-                                + result.getJsonPath().toAbsolutePath());
-                        System.out.println("Markdown report: "
-                                + result.getMarkdownPath().toAbsolutePath());
-                    } else {
-                        CallGraphReportExporter.writeAiBundle(output, snapshot);
-                        System.out.println("AI report bundle: " + output.toAbsolutePath());
-                    }
-                }
-                if (visualize) {
-                    if (GraphicsEnvironment.isHeadless()) {
-                        System.out.println("Error: Swing visualization is unavailable "
-                                + "in a headless environment. Use --reportOutput instead.");
-                    } else {
-                        CallGraphVisualizer.open(snapshot);
-                    }
+                Path output = Paths.get(reportOutput);
+                if (cmd.hasOption("detailLevel") || cmd.hasOption("granularity")) {
+                    CallGraphDetailLevel level = CallGraphDetailLevel.parse(
+                            cmd.getOptionValue("detailLevel", "standard"));
+                    CallGraphGranularity graphGranularity = CallGraphGranularity.parse(
+                            cmd.getOptionValue("granularity", "method"));
+                    CallGraphReportExporter.ExportResult result =
+                            CallGraphReportExporter.writeReport(
+                                    output, snapshot, graphGranularity, level);
+                    System.out.println("JSON report: "
+                            + result.getJsonPath().toAbsolutePath());
+                    System.out.println("Markdown report: "
+                            + result.getMarkdownPath().toAbsolutePath());
+                } else {
+                    CallGraphReportExporter.writeAiBundle(output, snapshot);
+                    System.out.println("AI report bundle: " + output.toAbsolutePath());
                 }
             } catch (IllegalArgumentException | IOException exception) {
                 System.out.println("Error: " + exception.getMessage());
@@ -453,8 +427,6 @@ public class TestCaseDroidApplication {
                 "run intra-procedural Jimple, Live Variables, Reaching Definitions & Dead-Store analysis"));
         options.addOption(new Option("sc", "scan", false,
                 "scan and list all application packages, classes, and methods in --path"));
-        options.addOption(new Option("viz", "visualize", false,
-                "open the modern Java Swing static analysis workbench"));
         options.addOption(new Option("ro", "reportOutput", true,
                 "write UTF-8 JSON and Markdown AI reports to this directory"));
         options.addOption(new Option("dl", "detailLevel", true,
@@ -462,7 +434,7 @@ public class TestCaseDroidApplication {
         options.addOption(new Option("gr", "granularity", true,
                 "graph granularity: package, class, method, or call-site"));
         options.addOption(new Option(null, "maxDepth", true,
-                "maximum call depth for visualization/report extraction (default: 12)"));
+                "maximum call depth for report extraction (default: 12)"));
         options.addOption(new Option(null, "maxPaths", true, "witness path limit (default 100)"));
         options.addOption(new Option(null, "reachOutput", true, "write reachability evidence JSON to file"));
         options.addOption(new Option(null, "siteLine", true, "known source line in the target method (CG)"));

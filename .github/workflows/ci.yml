@@ -57,34 +57,47 @@ jobs:
           VERSION="$(python -c "import xml.etree.ElementTree as E; r=E.parse('pom.xml').getroot(); print(r.find('{http://maven.apache.org/POM/4.0.0}version').text)")"
           for JAR in \
             "target/TestCaseDroid-$VERSION.jar" \
-            "target/TestCaseDroid-$VERSION-cli-all.jar" \
-            "target/TestCaseDroid-$VERSION-gui.jar" \
-            "target/TestCaseDroid-$VERSION-gui-all.jar"
+            "target/TestCaseDroid-$VERSION-cli-all.jar"
           do
             test -s "$JAR"
             java -Djava.awt.headless=true -jar "$JAR" --help
           done
           java -jar "target/TestCaseDroid-$VERSION-cli-all.jar" --benchmark target/selfcheck.json
-      - uses: actions/upload-artifact@v7
-        with:
-          name: selfcheck-${{ matrix.os }}-${{ matrix.java }}
-          path: target/selfcheck.json
-          if-no-files-found: error
 
       # Publish once from the minimum supported JDK, not once per matrix entry.
-      - name: Checksum the Java distributions
+      - name: Verify and checksum CLI packages
         if: matrix.os == 'ubuntu-latest' && matrix.java == '11'
         working-directory: target
-        run: sha256sum TestCaseDroid-*.jar lib/*.jar > SHA256SUMS.txt
+        run: |
+          test "$(find . -maxdepth 1 -name 'TestCaseDroid-*.jar' | wc -l)" -eq 2
+          jar tf TestCaseDroid-*-cli-all.jar > entries.txt
+          if grep -E '^(fonts/|com/formdev/|TestCaseDroid/visualization/.*(Workbench|Gui|Canvas))' entries.txt; then
+            echo 'Unexpected UI resources in the CLI package'
+            exit 1
+          fi
+          mkdir thin
+          for jar in TestCaseDroid-*[0-9].jar; do
+            cp "$jar" "thin/${jar%.jar}-cli-thin.jar"
+          done
+          sha256sum TestCaseDroid-*-cli-all.jar > SHA256SUMS-bundled.txt
+          (cd thin && sha256sum *-cli-thin.jar > SHA256SUMS-thin.txt)
 
-      - name: Upload CLI and Swing (thin and bundled)
+      - name: Upload CLI with bundled dependencies
         if: matrix.os == 'ubuntu-latest' && matrix.java == '11'
         uses: actions/upload-artifact@v7
         with:
-          name: java-cli-swing
+          name: java-cli-all
           path: |
-            target/TestCaseDroid-*.jar
-            target/lib/*.jar
-            target/SHA256SUMS.txt
+            target/TestCaseDroid-*-cli-all.jar
+            target/SHA256SUMS-bundled.txt
+          compression-level: 0
+          if-no-files-found: error
+
+      - name: Upload thin CLI (external dependencies)
+        if: matrix.os == 'ubuntu-latest' && matrix.java == '11'
+        uses: actions/upload-artifact@v7
+        with:
+          name: java-cli-thin
+          path: target/thin/
           compression-level: 0
           if-no-files-found: error

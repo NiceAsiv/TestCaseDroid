@@ -20,7 +20,6 @@
         <maven.compiler.release>11</maven.compiler.release>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
         <soot.version>4.7.1</soot.version>
-        <flatlaf.version>3.8</flatlaf.version>
         <junit.version>5.11.4</junit.version>
         <junit-platform.version>1.11.4</junit-platform.version>
         <slf4j.version>2.0.17</slf4j.version>
@@ -41,7 +40,11 @@
     </repositories>
     <build>
         <resources>
-            <resource><directory>src/main/resources</directory></resource>
+            <resource>
+                <directory>src/main/resources</directory>
+                <!-- The Electron renderer owns the font and its license. -->
+                <excludes><exclude>fonts/**</exclude></excludes>
+            </resource>
             <resource>
                 <directory>benchmarks</directory>
                 <targetPath>benchmarks</targetPath>
@@ -85,38 +88,13 @@
                             <mainClass>TestCaseDroid.TestCaseDroidApplication</mainClass>
                         </manifest>
                         <manifestEntries>
-                            <Add-Opens>java.desktop/sun.awt.shell java.desktop/sun.awt java.desktop/javax.swing.plaf.basic java.base/java.lang java.base/java.lang.reflect java.base/java.io java.base/java.util</Add-Opens>
+                            <Add-Opens>java.base/java.lang java.base/java.lang.reflect java.base/java.io java.base/java.util</Add-Opens>
                             <TestCaseDroid-Edition>CLI</TestCaseDroid-Edition>
                             <Dependency-Mode>external</Dependency-Mode>
                             <Implementation-Version>${project.version}</Implementation-Version>
                         </manifestEntries>
                     </archive>
                 </configuration>
-                <executions>
-                    <execution>
-                        <id>gui-thin</id>
-                        <phase>package</phase>
-                        <goals>
-                            <goal>jar</goal>
-                        </goals>
-                        <configuration>
-                            <classifier>gui</classifier>
-                            <archive>
-                                <manifest>
-                                    <addClasspath>true</addClasspath>
-                                    <classpathPrefix>lib/</classpathPrefix>
-                                    <mainClass>TestCaseDroid.visualization.CallGraphGuiApplication</mainClass>
-                                </manifest>
-                                <manifestEntries>
-                                    <Add-Opens>java.desktop/sun.awt.shell java.desktop/sun.awt java.desktop/javax.swing.plaf.basic java.base/java.lang java.base/java.lang.reflect java.base/java.io java.base/java.util</Add-Opens>
-                                    <TestCaseDroid-Edition>GUI</TestCaseDroid-Edition>
-                                    <Dependency-Mode>external</Dependency-Mode>
-                                    <Implementation-Version>${project.version}</Implementation-Version>
-                                </manifestEntries>
-                            </archive>
-                        </configuration>
-                    </execution>
-                </executions>
             </plugin>
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
@@ -150,44 +128,8 @@
                                     <manifestEntries>
                                         <Class-Path></Class-Path>
                                         <Multi-Release>true</Multi-Release>
-                                        <Add-Opens>java.desktop/sun.awt.shell java.desktop/sun.awt java.desktop/javax.swing.plaf.basic java.base/java.lang java.base/java.lang.reflect java.base/java.io java.base/java.util</Add-Opens>
+                                        <Add-Opens>java.base/java.lang java.base/java.lang.reflect java.base/java.io java.base/java.util</Add-Opens>
                                         <TestCaseDroid-Edition>CLI</TestCaseDroid-Edition>
-                                        <Dependency-Mode>embedded</Dependency-Mode>
-                                        <Implementation-Version>${project.version}</Implementation-Version>
-                                    </manifestEntries>
-                                </transformer>
-                            </transformers>
-                        </configuration>
-                    </execution>
-                    <execution>
-                        <id>gui-all</id>
-                        <phase>package</phase>
-                        <goals>
-                            <goal>shade</goal>
-                        </goals>
-                        <configuration>
-                            <shadedArtifactAttached>true</shadedArtifactAttached>
-                            <shadedClassifierName>gui-all</shadedClassifierName>
-                            <createDependencyReducedPom>false</createDependencyReducedPom>
-                            <filters>
-                                <filter>
-                                    <artifact>*:*</artifact>
-                                    <excludes>
-                                        <exclude>META-INF/*.SF</exclude>
-                                        <exclude>META-INF/*.DSA</exclude>
-                                        <exclude>META-INF/*.RSA</exclude>
-                                    </excludes>
-                                </filter>
-                            </filters>
-                            <transformers>
-                                <transformer implementation="org.apache.maven.plugins.shade.resource.ServicesResourceTransformer"/>
-                                <transformer implementation="org.apache.maven.plugins.shade.resource.ManifestResourceTransformer">
-                                    <mainClass>TestCaseDroid.visualization.CallGraphGuiApplication</mainClass>
-                                    <manifestEntries>
-                                        <Class-Path></Class-Path>
-                                        <Multi-Release>true</Multi-Release>
-                                        <Add-Opens>java.desktop/sun.awt.shell java.desktop/sun.awt java.desktop/javax.swing.plaf.basic java.base/java.lang java.base/java.lang.reflect java.base/java.io java.base/java.util</Add-Opens>
-                                        <TestCaseDroid-Edition>GUI</TestCaseDroid-Edition>
                                         <Dependency-Mode>embedded</Dependency-Mode>
                                         <Implementation-Version>${project.version}</Implementation-Version>
                                     </manifestEntries>
@@ -228,11 +170,6 @@
                     <artifactId>slf4j-simple</artifactId>
                 </exclusion>
             </exclusions>
-        </dependency>
-        <dependency>
-            <groupId>com.formdev</groupId>
-            <artifactId>flatlaf</artifactId>
-            <version>${flatlaf.version}</version>
         </dependency>
         <dependency>
             <groupId>org.junit.jupiter</groupId>

@@ -18,6 +18,8 @@ async function smoke() {
   for (const k of Object.keys(env)) if (/^(path|java_home|jdk_home|desktop_jdk)$/i.test(k)) delete env[k]
   env.Path = path.join(env.SystemRoot || 'C:\\Windows', 'System32')
   const sourceRun = process.argv.includes('--source')
+  if (process.env.TCD_SOLR_JAR && path.basename(process.env.TCD_SOLR_JAR) !== 'solr-core-8.11.1.jar')
+    throw Error('TCD_SOLR_JAR must point to solr-core-8.11.1.jar for this offline comparison')
   const profile = '--user-data-dir=' + fs.mkdtempSync(path.join(target, 'test-profile-'))
   const app = await _electron.launch(sourceRun ? {
     executablePath: require('electron'),
@@ -47,6 +49,10 @@ async function smoke() {
     const capture = (name) => page.screenshot({ path: path.join(target, name + '.png'), scale: 'css' })
     try {
       await ready('.node')
+      assert.equal(await page.evaluate(async () => {
+        await document.fonts.ready
+        return Array.from(document.fonts).some((f) => f.family === 'Oppo' && f.status === 'loaded')
+      }), true, 'Expected the bundled OPPO font to load')
       assert.equal(await page.locator('.node').count(), 6)
       console.log(await page.locator('footer').innerText())
       await capture('desktop-full')

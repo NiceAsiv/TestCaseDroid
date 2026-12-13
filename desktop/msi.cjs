@@ -1,4 +1,4 @@
-// Generate WiX input from the portable desktop tree. No installer custom actions or online downloads.
+// Generate WiX input from the staged desktop tree. No installer custom actions or online downloads.
 const fs = require('node:fs')
 const path = require('node:path')
 const crypto = require('node:crypto')
@@ -80,7 +80,7 @@ fs.writeFileSync(
 <Product Id="*" Name="TestCaseDroid" Language="1033" Manufacturer="NiceAsiv" Version="${version}" UpgradeCode="ECAB5B3E-8300-43F7-B828-06F85481F605">
 <Package InstallerVersion="500" Compressed="yes" InstallScope="perMachine" />
 <MajorUpgrade Schedule="afterInstallInitialize" DowngradeErrorMessage="A newer version of TestCaseDroid is installed." />
-<MediaTemplate EmbedCab="yes" CompressionLevel="medium"/>
+<MediaTemplate EmbedCab="yes" CompressionLevel="${fixture ? 'low' : 'high'}"/>
 <Property Id="ARPNOMODIFY" Value="1"/>
 <Directory Id="TARGETDIR" Name="SourceDir">
   <Directory Id="ProgramFiles64Folder">

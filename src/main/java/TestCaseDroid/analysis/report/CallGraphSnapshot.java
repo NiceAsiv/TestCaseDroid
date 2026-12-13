@@ -9,7 +9,7 @@ import java.util.Map;
 /**
  * A tool-independent snapshot of a Soot call graph.
  *
- * <p>The snapshot is the common source for the Swing viewer, JSON reports and
+ * <p>The snapshot is the common source for the desktop viewer, JSON reports and
  * Markdown context written for AI systems. Keeping this model independent from
  * Soot also makes presentation and export code deterministic and testable.</p>
  */

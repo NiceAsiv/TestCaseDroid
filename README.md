@@ -20,14 +20,14 @@ This guide describes the development tree, versioned `1.5.0` in [Maven](./pom.xm
 
 | Distribution | Which instructions to use |
 | --- | --- |
-| [Java CI builds](https://github.com/NiceAsiv/TestCaseDroid/actions/workflows/ci.yml) | Extract `java-cli-swing` for all four JARs, the shared `lib/` directory, and SHA-256 checksums. Extract to `target/` to use the launch commands below. The built-in bytecode examples also need `target/classes` from a source build. |
-| [GitHub Releases](https://github.com/NiceAsiv/TestCaseDroid/releases) | For the CLI and Swing builds of [v1.4.0](https://github.com/NiceAsiv/TestCaseDroid/releases/tag/v1.4.0), use the [versioned README](https://github.com/NiceAsiv/TestCaseDroid/blob/v1.4.0/README.md). Some options below require newer source. |
-| [Windows CI builds](https://github.com/NiceAsiv/TestCaseDroid/actions/workflows/ci.yml) | The `desktop-full-windows` artifact for a given commit contains the [Desktop Full](#desktop-full) MSI, ZIP, and checksums. CI artifacts expire and are distinct from tagged releases. |
+| [CLI builds](https://github.com/NiceAsiv/TestCaseDroid/actions/workflows/ci.yml) | Choose `java-cli-all` for a JAR with dependencies, or `java-cli-thin` only if you provide the matching `lib/` directory. Both require Java 11+. |
+| [GitHub Releases](https://github.com/NiceAsiv/TestCaseDroid/releases) | For the builds of [v1.4.0](https://github.com/NiceAsiv/TestCaseDroid/releases/tag/v1.4.0), use the [versioned README](https://github.com/NiceAsiv/TestCaseDroid/blob/v1.4.0/README.md). Some options below require newer source. |
+| [Windows builds](https://github.com/NiceAsiv/TestCaseDroid/actions/workflows/ci.yml) | `desktop-windows-msi` is the sole [desktop distribution](#desktop-full), with a bundled Java 21 runtime for Windows x64. |
 | Source checkout | To reproduce advisory linking, JCG comparisons, or agent experiments, build from the same revision and record its commit ID. Different builds may share a version number. |
 
 ### Build and test
 
-The CLI and Swing require JDK 11 or later. Maven 3.8+ is recommended. [CI](./.github/workflows/ci.yml) runs `mvn clean verify` on Windows and Ubuntu with JDKs 11 and 17. JUnit 5 tests require neither Python nor model credentials. Graphviz is optional: without it, DOT output and Swing's built-in PNG export remain available.
+The CLI requires JDK 11 or later. Maven 3.8+ is recommended. [CI](./.github/workflows/ci.yml) runs `mvn clean verify` on Windows and Ubuntu with JDKs 11 and 17. JUnit 5 tests require neither Python nor model credentials. Graphviz is optional: without it, the CLI still emits DOT and the desktop can export SVG.
 
 ```bash
 mvn clean package
@@ -40,12 +40,14 @@ Maven runs the tests and produces the following files. The second command lists 
 target/
 ├── TestCaseDroid-1.5.0.jar           # CLI, external dependencies
 ├── TestCaseDroid-1.5.0-cli-all.jar   # CLI, bundled Java dependencies
-├── TestCaseDroid-1.5.0-gui.jar       # Swing, external dependencies
-├── TestCaseDroid-1.5.0-gui-all.jar   # Swing, bundled Java dependencies
-└── lib/                              # Shared by the two thin JARs
+└── lib/                              # Runtime dependencies for the thin JAR
 ```
 
-Keep `lib/` next to each thin JAR. The `-all.jar` files do not include a Java runtime, Graphviz, Python, or a model service. The [release workflow](./.github/workflows/release.yml) renames the thin CLI JAR to `TestCaseDroid-<version>-cli.jar` and packages the external libraries as `TestCaseDroid-<version>-dependencies.zip`. See the [artifact inventory](./RELEASING.md).
+The bundled CLI includes Java dependencies, not a JRE, Graphviz, Python, or a model service. The [release workflow](./.github/workflows/release.yml) names the thin JAR `TestCaseDroid-<version>-cli-thin.jar`. No separate dependency archive is published. To prepare dependencies for the thin CLI, run the following from the matching source revision and place the JAR under `target/` next to `lib/`. See the [artifact inventory](./RELEASING.md).
+
+```bash
+mvn dependency:copy-dependencies "-DincludeScope=runtime" "-DoutputDirectory=target/lib"
+```
 
 ### Reproduce a multi-path query
 
@@ -97,7 +99,7 @@ The [search budget](./src/main/java/TestCaseDroid/analysis/reachability/SearchBu
 
 ### Candidate entries and argument origins
 
-When only the target is known, `unknown` traverses application calls backward to find `main` or methods with no other application callers. An isolated non-main target is not itself a candidate. The workbench can extend the search to the entire workspace. The `bicfg` mode also follows callers backward; it does not solve a general backward data-flow problem.
+When only the target is known, `unknown` traverses application calls backward to find `main` or methods with no other application callers. An isolated non-main target is not itself a candidate. The `bicfg` mode also follows callers backward; it does not solve a general backward data-flow problem.
 
 ```bash
 java -jar target/TestCaseDroid-1.5.0-cli-all.jar \
@@ -278,7 +280,7 @@ The report records the Java version, timestamp, elapsed time, and individual dif
 
 The static report's `triage` object records why a review may be useful and which path to inspect first. Search truncation, unresolved site conditions, build mismatches, or missing runtime bindings may warrant follow-up. The agent selects an existing evidence gap for review. It cannot add edges or declare that a vulnerability was triggered.
 
-The CLI, Swing, and Desktop Full use a single agent. The [Python adapter](./src/main/resources/agent/mini_swe_adapter.py) retains the [DefaultAgent loop](https://github.com/SWE-agent/mini-swe-agent/blob/main/docs/advanced/control_flow.md) from mini-swe-agent 2.4.6. The [Java host](./src/main/java/TestCaseDroid/agent/MiniSweAgent.java) manages the subprocess, timeouts, and validation. The two communicate through pipes, without a local HTTP server.
+The CLI and Desktop Full use a single agent. The [Python adapter](./src/main/resources/agent/mini_swe_adapter.py) retains the [DefaultAgent loop](https://github.com/SWE-agent/mini-swe-agent/blob/main/docs/advanced/control_flow.md) from mini-swe-agent 2.4.6. The [Java host](./src/main/java/TestCaseDroid/agent/MiniSweAgent.java) manages the subprocess, timeouts, and validation. The two communicate through pipes, without a local HTTP server.
 
 | Task | Read-only tools | Scope |
 | --- | --- | --- |
@@ -298,7 +300,6 @@ python -m venv target/agent-venv
 target/agent-venv/Scripts/python.exe -m pip install mini-swe-agent==2.4.6
 $env:TCD_PYTHON = (Resolve-Path target/agent-venv/Scripts/python.exe).Path
 $env:MSWEA_MODEL_NAME = "provider/model"
-java -jar target/TestCaseDroid-1.5.0-gui-all.jar
 ```
 
 `TCD_PYTHON` selects an interpreter by absolute path and defaults to `python`. The example environment is removed by `mvn clean`; keep persistent environments outside `target/`. Set `TCD_API_BASE` for a compatible custom endpoint.
@@ -310,7 +311,7 @@ Launching Java directly does not load the repository's `.env`. For CloudRouter e
 - **Privacy and cost:** Preview and export make no model requests. A submission may incur charges and disclose signatures, statements, or string literals. Verify the payload and endpoint first. Raw attachments, their hashes, and other paths are omitted. `omittedLeadingStatements` counts statements omitted from the start of a trace.
 - **Limits and failures:** The evidence packet is limited to 48 KiB, the agent to six steps, and the Java wait to 120 seconds. Use `--reachOutput` to save static findings before review. If the service fails, times out, or returns an invalid submission, the CLI exits with code 4 and the saved report remains available.
 
-![Preview of the JSON for the second path before sending it to a model](./README.assets/workbench-review.png)
+![Desktop preview of the evidence before sending it to the model](./README.assets/desktop-review.png)
 
 *Figure 5. Path-review payload. See the [separate Solr advisory and ordinary-path review records](./benchmarks/solr-history/README.md#deepseek-实测).*
 
@@ -331,13 +332,12 @@ target/agent-venv/Scripts/python.exe -I tools/test_agent.py AgentTest.test_no_sh
 
 ### Desktop Full
 
-For Windows x64, sign in to [GitHub Actions → CI](https://github.com/NiceAsiv/TestCaseDroid/actions/workflows/ci.yml), open a successful run for the desired commit, and extract `desktop-full-windows`. Consult [Releases](https://github.com/NiceAsiv/TestCaseDroid/releases) for tagged assets. The filenames below illustrate a 1.5.0 development build.
+For Windows x64, sign in to [GitHub Actions → CI](https://github.com/NiceAsiv/TestCaseDroid/actions/workflows/ci.yml), open a successful run for the desired commit, and extract `desktop-windows-msi`. Consult [Releases](https://github.com/NiceAsiv/TestCaseDroid/releases) for tagged assets. The filenames below illustrate a 1.5.0 development build.
 
-- **Installer:** Run `TestCaseDroid-1.5.0-desktop-full-win-x64.msi` with administrator privileges. Launch from the Start menu and uninstall from Installed apps. Close the application before upgrading. For another CI build with the same version, uninstall first or use the ZIP.
-- **Portable:** Extract all of `TestCaseDroid-1.5.0-desktop-full-win-x64.zip` and run `TestCaseDroid.exe`. Keep the DLLs, `resources`, and `locales` together.
-- **Verification:** Compare `Get-FileHash .\*.msi -Algorithm SHA256` with `SHA256SUMS.txt` from the same build. The MSI lacks an Authenticode signature. A matching hash alone does not authenticate the publisher.
+- **Installer:** Run `TestCaseDroid-1.5.0-desktop-full-win-x64.msi` with administrator privileges. Launch from the Start menu and uninstall from Installed apps. Close the application before upgrading. For another CI build with the same version, uninstall first.
+- **Verification:** Compare `Get-FileHash .\*.msi -Algorithm SHA256` with `SHA256SUMS-msi.txt` from the installer artifact. The MSI lacks an Authenticode signature. A matching hash alone does not authenticate the publisher.
 
-Desktop Full bundles Electron, Vue, a Java 21 runtime, Soot, and OPPO Sans 4.0. Local analysis needs no separate Java, Node.js, Python, or Graphviz installation. [Optional AI review](#optional-ai-review) still requires Python, mini-swe-agent, and a model service.
+Desktop Full bundles Electron, Vue, a modular Java 21 runtime, Soot, and one copy of OPPO Sans 4.0. Only English and Chinese Electron locale resources are packaged. Local analysis needs no separate Java, Node.js, Python, or Graphviz installation. [Optional AI review](#optional-ai-review) still requires Python, mini-swe-agent, and a model service.
 
 Electron hosts the [Vue interface](./desktop/) and starts a local [Java worker](./src/main/java/TestCaseDroid/visualization/DesktopBridge.java). The processes exchange newline-delimited UTF-8 JSON over standard streams. The worker serializes queries to avoid concurrent resets of Soot's global state. There is no local HTTP server.
 
@@ -364,48 +364,13 @@ cd desktop
 npm ci
 npm run pack
 npm run smoke
-npm run archive
 npm run msi
 node checksums.cjs
 ```
 
-The application directory, MSI, ZIP, and checksums go under `target/`. For a separate staging directory, set `$env:TCD_DESKTOP_STAGE='build-1'` before packaging and keep it set. The initial build downloads Electron and verifies the SHA-256 of WiX 3.14.1. Use `npm run refresh` for UI changes in an existing staging tree and a fresh build for distribution.
+The staging directory, MSI, and checksum file go under `target/`. For a separate staging directory, set `$env:TCD_DESKTOP_STAGE='build-1'` before packaging and keep it set. The initial build downloads Electron and verifies the SHA-256 of WiX 3.14.1. Use `npm run refresh` for UI changes in an existing staging tree and a fresh build for distribution.
 
 `npm run smoke` starts the packaged application with an isolated profile and its bundled runtime. It does not request model inference by default. The full [Windows workflow](./.github/workflows/desktop.yml) also builds `RatioDemo`, enables evidence checks via `TCD_REVIEW_JAR`, and exercises installation, upgrade, and removal in CI. Keep `pom.xml`, `desktop/package.json`, and the npm lockfile in sync when changing versions.
-
-</details>
-
-### Swing workbench
-
-Run TestCaseDroid Studio as a standalone Java application:
-
-```bash
-java -jar target/TestCaseDroid-1.5.0-gui-all.jar
-```
-
-Or specify a workspace and entry method at startup:
-
-```bash
-java -jar target/TestCaseDroid-1.5.0-gui-all.jar \
-  --path target/classes \
-  --entryClass TestCaseDroid.test.callgraph.CallGraphExamples \
-  --sourceMethodSig "TestCaseDroid.test.callgraph.CallGraphExamples#diamondEntry()"
-```
-
-Swing offers IntelliJ Light and Darcula themes, bundled OPPO Sans 4.0, and collapsible project and inspector panes. Drop a compiled directory or JAR onto the workbench, search the method tree, and right-click to select source and target methods.
-
-<details>
-<summary>Swing graph, reachability, and data-flow views</summary>
-
-![Selected call path and node inspector in the light theme](./README.assets/callgraph-explorer.png)
-
-- **Graph:** Switch between CG, statement CFG, basic-block CFG, and ICFG. Group calls by package, class, method, or call site. Use Enter to cycle through matches and Ctrl + scroll to zoom. Both layout orientations and PNG/DOT export are available.
-- **Reachability:** Set the mode and budgets, then select a path to inspect argument origins and available Jimple statements and line numbers. The graph numbers the selected path or displays it separately if nodes or edges are missing.
-- **Data flow:** Inspect Jimple, basic blocks, cyclomatic complexity, live variables, def-use chains, and dead stores. Call-graph reports are separate from query evidence JSON.
-
-![Reachability query showing a forwarded entry parameter on path two](./README.assets/workbench-reach.png)
-
-![Statement-level data flow in the Darcula theme](./README.assets/workbench-dark.png)
 
 </details>
 
@@ -465,7 +430,6 @@ Setting either `--detailLevel` or `--granularity` produces one report. If only g
 | `-ro` | `--reportOutput` | Call-graph report directory. Without detail or granularity options, export all three reports. |
 | `-dl` | `--detailLevel` | `summary`, `standard`, or `detailed`. |
 | `-gr` | `--granularity` | `package`, `class`, `method`, or `call-site`. |
-| `-viz` | `--visualize` | Launch the Swing workbench. |
 | | `--benchmark <file>` | Run the offline self-check and export JSON. No project or model required. |
 | `-h` | `--help` | Print usage. |
 
@@ -504,7 +468,7 @@ src/main/java/TestCaseDroid/
 ├── graph/                    # DOT and PNG export
 ├── test/callgraph/           # Graph and data-flow fixtures
 ├── utils/                    # File, graph, and Soot helpers
-├── visualization/            # Swing workbench and Desktop Full bridge
+├── visualization/            # Desktop Full bridge and example workspace
 └── TestCaseDroidApplication.java
 ```
 

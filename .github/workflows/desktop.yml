@@ -37,7 +37,7 @@ jobs:
       - name: Install desktop dependencies
         working-directory: desktop
         run: npm ci
-      - name: Package, test and archive the standalone executable
+      - name: Build the Windows MSI and test the staged application
         working-directory: desktop
         shell: bash
         run: |
@@ -45,9 +45,9 @@ jobs:
           jar cf ../target/ratio-demo.jar -C ../target/review-classes . -C ../benchmarks/review META-INF
           npm run pack
           TCD_REVIEW_JAR=../target/ratio-demo.jar npm run smoke
-          npm run archive
           npm run msi
           node checksums.cjs
+          (cd ../target && sha256sum -c SHA256SUMS-msi.txt)
           node msi.cjs --upgrade-fixture
       - name: Install, upgrade, launch and uninstall
         working-directory: desktop
@@ -57,10 +57,9 @@ jobs:
         run: ./verify-install.ps1
       - uses: actions/upload-artifact@v7
         with:
-          name: desktop-full-windows
+          name: desktop-windows-msi
           path: |
-            target/TestCaseDroid-*-desktop-full-win-x64.zip
             target/TestCaseDroid-*-desktop-full-win-x64.msi
-            target/SHA256SUMS.txt
+            target/SHA256SUMS-msi.txt
           compression-level: 0
           if-no-files-found: error

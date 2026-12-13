@@ -73,9 +73,7 @@ jobs:
           VERSION="${{ steps.version.outputs.version }}"
           for JAR in \
             "target/TestCaseDroid-$VERSION.jar" \
-            "target/TestCaseDroid-$VERSION-cli-all.jar" \
-            "target/TestCaseDroid-$VERSION-gui.jar" \
-            "target/TestCaseDroid-$VERSION-gui-all.jar"
+            "target/TestCaseDroid-$VERSION-cli-all.jar"
           do
             test -s "$JAR"
             java -Djava.awt.headless=true -jar "$JAR" --help
@@ -94,64 +92,19 @@ jobs:
 
       - uses: actions/download-artifact@v8
         with:
-          name: desktop-full-windows
-          path: dist
+          name: desktop-windows-msi
+          path: windows
 
-      - name: Assemble release archives
+      - name: Assemble the three distributions
         shell: bash
         run: |
           VERSION="${{ steps.version.outputs.version }}"
-          CLI_ROOT="release-stage/TestCaseDroid-$VERSION-cli"
-          test -s "dist/TestCaseDroid-$VERSION-desktop-full-win-x64.zip"
-          test -s "dist/TestCaseDroid-$VERSION-desktop-full-win-x64.msi"
-          (cd dist && sha256sum -c SHA256SUMS.txt)
-          GUI_ROOT="release-stage/TestCaseDroid-$VERSION-gui"
-          mkdir -p "$CLI_ROOT/bin" "$CLI_ROOT/lib" \
-            "$GUI_ROOT/bin" "$GUI_ROOT/lib" dist
-
-          cp "target/TestCaseDroid-$VERSION.jar" \
-            "dist/TestCaseDroid-$VERSION-cli.jar"
+          mkdir dist
+          (cd windows && sha256sum -c SHA256SUMS-msi.txt)
+          cp "windows/TestCaseDroid-$VERSION-desktop-full-win-x64.msi" dist/
+          cp "target/TestCaseDroid-$VERSION.jar" "dist/TestCaseDroid-$VERSION-cli-thin.jar"
           cp "target/TestCaseDroid-$VERSION-cli-all.jar" dist/
-          cp "target/TestCaseDroid-$VERSION-gui.jar" dist/
-          cp "target/TestCaseDroid-$VERSION-gui-all.jar" dist/
-
-          cp "target/TestCaseDroid-$VERSION-cli-all.jar" \
-            "$CLI_ROOT/lib/TestCaseDroid.jar"
-          cp scripts/testcasedroid "$CLI_ROOT/bin/testcasedroid"
-          cp scripts/testcasedroid.bat "$CLI_ROOT/bin/testcasedroid.bat"
-
-          cp "target/TestCaseDroid-$VERSION-gui-all.jar" \
-            "$GUI_ROOT/lib/TestCaseDroid.jar"
-          cp scripts/testcasedroid-gui "$GUI_ROOT/bin/testcasedroid-gui"
-          cp scripts/testcasedroid-gui.bat "$GUI_ROOT/bin/testcasedroid-gui.bat"
-
-          for ROOT in "$CLI_ROOT" "$GUI_ROOT"
-          do
-            cp README.md README.zh-CN.md LICENSE "$ROOT/"
-            cp -R README.assets "$ROOT/"
-          done
-          chmod +x "$CLI_ROOT/bin/testcasedroid" \
-            "$GUI_ROOT/bin/testcasedroid-gui"
-
-          (
-            cd release-stage
-            zip -9 -r "../dist/TestCaseDroid-$VERSION-cli-portable.zip" \
-              "TestCaseDroid-$VERSION-cli"
-            tar -czf "../dist/TestCaseDroid-$VERSION-cli-portable.tar.gz" \
-              "TestCaseDroid-$VERSION-cli"
-            zip -9 -r "../dist/TestCaseDroid-$VERSION-gui-portable.zip" \
-              "TestCaseDroid-$VERSION-gui"
-            tar -czf "../dist/TestCaseDroid-$VERSION-gui-portable.tar.gz" \
-              "TestCaseDroid-$VERSION-gui"
-          )
-          (
-            cd target
-            zip -9 -r "../dist/TestCaseDroid-$VERSION-dependencies.zip" lib
-          )
-          (
-            cd dist
-            sha256sum *.msi *.jar *.zip *.tar.gz > SHA256SUMS.txt
-          )
+          (cd dist && sha256sum *.msi *.jar > SHA256SUMS.txt)
 
       - name: Attest release artifacts
         uses: actions/attest@v4

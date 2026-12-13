@@ -12,16 +12,11 @@ const dest = path.join(target, stage)
 const root = path.join(dest, name)
 const resources = path.join(root, 'resources')
 const app = path.join(resources, 'app')
+const locales = new Set(['en-US.pak', 'zh-CN.pak', 'zh-TW.pak'])
 module.exports = { target, root, name }
 
 if (require.main === module) {
   if (process.platform !== 'win32' || process.arch !== 'x64') throw Error('Build on Windows x64')
-  if (process.argv.includes('--archive')) {
-    const archive = path.join(dest, name + '.zip')
-    if (fs.existsSync(archive)) throw Error('Archive already exists: ' + archive)
-    execFileSync('7z', ['a', '-tzip', '-mx=5', archive, name], { cwd: dest, stdio: 'inherit' })
-    return
-  }
   const jar = path.join(target, 'TestCaseDroid-' + pkg.version + '-cli-all.jar')
   fs.accessSync(jar)
   if (!process.argv.includes('--refresh')) {
@@ -34,7 +29,10 @@ if (require.main === module) {
     const electron = path.dirname(require('electron'))
     fs.cpSync(electron, root, {
       recursive: true,
-      filter: (file) => path.basename(file) !== 'default_app.asar',
+      filter(file) {
+        if (path.dirname(file) === path.join(electron, 'locales')) return locales.has(path.basename(file))
+        return path.basename(file) !== 'default_app.asar'
+      },
     })
     for (const suffix of ['.exe', '_wer.dll']) {
       fs.renameSync(path.join(root, 'electron' + suffix), path.join(root, 'TestCaseDroid' + suffix))
@@ -43,17 +41,23 @@ if (require.main === module) {
       path.join(jdk, 'bin/jlink.exe'),
       [
         '--add-modules',
-        'java.se,jdk.unsupported,jdk.charsets,jdk.zipfs,jdk.crypto.ec,jdk.localedata,jdk.management,jdk.compiler',
+        // jdeps on target/classes + lib/*, plus dynamic providers for Soot, TLS and encodings.
+        // java.desktop is still used transitively by JSON libraries (JavaBeans).
+        'java.compiler,java.desktop,java.sql,java.management,java.naming,jdk.unsupported,jdk.charsets,jdk.zipfs,jdk.crypto.ec,jdk.localedata',
+        '--include-locales=en,zh',
         '--strip-debug',
         '--no-header-files',
         '--no-man-pages',
-        '--compress=zip-6',
+        '--compress=zip-9',
         '--output',
         runtime,
       ],
       { stdio: 'inherit' },
     )
   }
+  const languages = fs.readdirSync(path.join(root, 'locales'))
+  if (languages.length !== locales.size || languages.some((file) => !locales.has(file)))
+    throw Error('Unexpected Electron locales. Use a fresh staging directory instead of --refresh.')
   fs.mkdirSync(app, { recursive: true })
   fs.copyFileSync(jar, path.join(resources, 'engine.jar'))
   for (const item of ['package.json', 'preload.cjs', 'main.cjs', 'dist'])

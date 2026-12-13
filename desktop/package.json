@@ -8,7 +8,6 @@
     "build": "node --check main.cjs && node --check preload.cjs && vue-tsc --noEmit && vite build",
     "pack": "npm run build && node package.cjs",
     "refresh": "npm run build && node package.cjs --refresh",
-    "archive": "node package.cjs --archive",
     "msi": "node msi.cjs",
     "smoke": "node smoke.cjs"
   },
